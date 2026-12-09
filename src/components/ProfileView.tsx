@@ -1,9 +1,10 @@
 "use client";
 
 import Link from "next/link";
-import { useState, useSyncExternalStore } from "react";
+import { useState } from "react";
 import type { User as SupabaseUser } from "@supabase/supabase-js";
 import {
+  AlertTriangle,
   ArrowRight,
   Bookmark,
   CheckCircle2,
@@ -13,19 +14,15 @@ import {
   LogOut,
   MapPin,
   Save,
+  ShieldCheck,
   SlidersHorizontal,
   UploadCloud,
   User,
   Users,
 } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
+import { StorageScopeBadge } from "@/components/StorageScopeBadge";
 import { useYatraMate } from "@/components/YatraMateProvider";
-import {
-  getServerTravelPreferencesSnapshot,
-  loadLocalTravelPreferences,
-  persistLocalTravelPreferences,
-  subscribeToStorage,
-} from "@/lib/storage";
 import type {
   BudgetTier,
   FoodPreference,
@@ -444,32 +441,253 @@ function ProfileInner({
             </div>
           </div>
 
-          {syncMode === "cloud" && pendingLocalCount > 0 && (
-            <div className="rounded-3xl border border-amber-200 bg-amber-50/80 p-5 shadow-sm">
-              <p className="text-sm font-bold text-amber-950">
-                {pendingLocalCount} local{" "}
-                {pendingLocalCount === 1 ? "trip" : "trips"} waiting in browser
-              </p>
-              <p className="mt-1 text-xs text-amber-900">
-                Import your Local Demo trips into your cloud account without
-                duplicating or overwriting existing cloud trips.
-              </p>
-              <button
-                type="button"
-                disabled={importing}
-                onClick={() => void handleImport()}
-                className="mt-3 inline-flex min-h-9 items-center gap-1.5 rounded-xl bg-amber-900 px-4 py-2 text-xs font-semibold text-white hover:bg-amber-950 disabled:opacity-60"
-              >
-                <UploadCloud className="h-4 w-4" />
-                {importing ? "Importing..." : "Import Local Trips"}
-              </button>
-            </div>
+          {syncMode === "cloud" && (
+            <LocalDataImportCard
+              pendingLocalCount={pendingLocalCount}
+              onImportTripsOnly={handleImport}
+              importingTrips={importing}
+            />
           )}
         </div>
       </div>
 
-      {/* Local-Only Travel Preferences (does not alter ym2_profiles schema) */}
-      <LocalTravelPreferencesSection />
+      {/* Travel Preferences (Synced when signed in & migration applied; Local fallback otherwise) */}
+      <TravelPreferencesSection />
+    </div>
+  );
+}
+
+function LocalDataImportCard({
+  pendingLocalCount,
+  onImportTripsOnly,
+  importingTrips,
+}: {
+  pendingLocalCount: number;
+  onImportTripsOnly: () => Promise<unknown>;
+  importingTrips: boolean;
+}) {
+  const {
+    extraCloudTablesReady,
+    extraCloudTablesNotice,
+    pendingExtraImports,
+    importLocalExtras,
+  } = useYatraMate();
+
+  const [importTrips, setImportTrips] = useState(pendingLocalCount > 0);
+  const [importExpenses, setImportExpenses] = useState(true);
+  const [importBookings, setImportBookings] = useState(false);
+  const [importGuides, setImportGuides] = useState(true);
+  const [importSafetyContacts, setImportSafetyContacts] = useState(false);
+  const [importPreferences, setImportPreferences] = useState(false);
+  const [importChecklist, setImportChecklist] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [resultMsg, setResultMsg] = useState<string | null>(null);
+
+  const hasAnyPending =
+    pendingLocalCount > 0 || pendingExtraImports.totalSensitiveCount > 0;
+
+  if (!extraCloudTablesReady) {
+    return (
+      <div className="space-y-3 rounded-3xl border border-amber-200 bg-amber-50/80 p-5 shadow-sm">
+        <p className="text-sm font-bold text-amber-950">
+          Browser Data &amp; Cloud Sync Status
+        </p>
+        {extraCloudTablesNotice && (
+          <p className="text-xs text-amber-900">{extraCloudTablesNotice}</p>
+        )}
+        {pendingLocalCount > 0 && (
+          <div className="border-t border-amber-200/80 pt-3">
+            <p className="text-xs font-semibold text-amber-950">
+              {pendingLocalCount} local{" "}
+              {pendingLocalCount === 1 ? "trip" : "trips"} waiting in browser
+            </p>
+            <button
+              type="button"
+              disabled={importingTrips}
+              onClick={() => void onImportTripsOnly()}
+              className="mt-2 inline-flex min-h-9 items-center gap-1.5 rounded-xl bg-amber-900 px-4 py-2 text-xs font-semibold text-white hover:bg-amber-950 disabled:opacity-60"
+            >
+              <UploadCloud className="h-4 w-4" />
+              {importingTrips ? "Importing..." : "Import Local Trips Only"}
+            </button>
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  const handleConfirmImport = async () => {
+    setBusy(true);
+    setResultMsg(null);
+    const res = await importLocalExtras({
+      importTrips,
+      importExpenses,
+      importBookings,
+      importGuides,
+      importSafetyContacts,
+      importPreferences,
+      importChecklist,
+    });
+    setBusy(false);
+    setResultMsg(res.message);
+  };
+
+  return (
+    <div className="rounded-3xl border border-amber-200 bg-amber-50/80 p-5 shadow-sm">
+      <div className="flex items-start gap-2.5">
+        <ShieldCheck className="mt-0.5 h-5 w-5 shrink-0 text-amber-900" />
+        <div>
+          <p className="text-sm font-bold text-amber-950">
+            Import Local Browser Data (User-Confirmed Only)
+          </p>
+          <p className="mt-1 text-xs leading-relaxed text-amber-900">
+            Local trips, expenses, booking references/PNRs, guide contacts, and
+            emergency contacts stay only in this browser until you explicitly
+            confirm importing them below. Imports use deterministic IDs and are
+            safe to retry.
+          </p>
+        </div>
+      </div>
+
+      {!hasAnyPending && (
+        <p className="mt-3 rounded-2xl bg-white/80 px-3 py-2 text-xs font-medium text-stone-700">
+          All local trips, expenses, bookings, guide contacts, and emergency
+          contacts in this browser have already been imported (or none exist).
+        </p>
+      )}
+
+      <div className="mt-3 space-y-2 rounded-2xl border border-amber-200/80 bg-white/80 p-3 text-xs text-stone-800">
+        {pendingLocalCount > 0 && (
+          <label className="flex items-center gap-2">
+            <input
+              type="checkbox"
+              checked={importTrips}
+              onChange={(e) => setImportTrips(e.target.checked)}
+              className="h-4 w-4 rounded border-stone-300 text-teal-700"
+            />
+            <span>
+              <strong>{pendingLocalCount}</strong> local{" "}
+              {pendingLocalCount === 1 ? "trip" : "trips"} &amp; saved places
+            </span>
+          </label>
+        )}
+
+        {pendingExtraImports.expenses.length > 0 && (
+          <label className="flex items-center gap-2">
+            <input
+              type="checkbox"
+              checked={importExpenses}
+              onChange={(e) => setImportExpenses(e.target.checked)}
+              className="h-4 w-4 rounded border-stone-300 text-teal-700"
+            />
+            <span>
+              <strong>{pendingExtraImports.expenses.length}</strong> local trip{" "}
+              {pendingExtraImports.expenses.length === 1
+                ? "expense"
+                : "expenses"}{" "}
+              (requires linked trip in cloud)
+            </span>
+          </label>
+        )}
+
+        {pendingExtraImports.bookings.length > 0 && (
+          <label className="flex items-center gap-2">
+            <input
+              type="checkbox"
+              checked={importBookings}
+              onChange={(e) => setImportBookings(e.target.checked)}
+              className="h-4 w-4 rounded border-stone-300 text-teal-700"
+            />
+            <span>
+              <strong>{pendingExtraImports.bookings.length}</strong> booking /
+              PNR {pendingExtraImports.bookings.length === 1 ? "note" : "notes"}{" "}
+              <span className="font-semibold text-amber-900">(sensitive)</span>
+            </span>
+          </label>
+        )}
+
+        {pendingExtraImports.guides.length > 0 && (
+          <label className="flex items-center gap-2">
+            <input
+              type="checkbox"
+              checked={importGuides}
+              onChange={(e) => setImportGuides(e.target.checked)}
+              className="h-4 w-4 rounded border-stone-300 text-teal-700"
+            />
+            <span>
+              <strong>{pendingExtraImports.guides.length}</strong> guide / host{" "}
+              {pendingExtraImports.guides.length === 1 ? "contact" : "contacts"}
+            </span>
+          </label>
+        )}
+
+        {pendingExtraImports.safetyContacts.length > 0 && (
+          <label className="flex items-center gap-2">
+            <input
+              type="checkbox"
+              checked={importSafetyContacts}
+              onChange={(e) => setImportSafetyContacts(e.target.checked)}
+              className="h-4 w-4 rounded border-stone-300 text-teal-700"
+            />
+            <span>
+              <strong>{pendingExtraImports.safetyContacts.length}</strong>{" "}
+              personal emergency{" "}
+              {pendingExtraImports.safetyContacts.length === 1
+                ? "contact"
+                : "contacts"}{" "}
+              <span className="font-semibold text-amber-900">(sensitive)</span>
+            </span>
+          </label>
+        )}
+
+        <label className="flex items-center gap-2 border-t border-stone-200 pt-2">
+          <input
+            type="checkbox"
+            checked={importPreferences}
+            onChange={(e) => setImportPreferences(e.target.checked)}
+            className="h-4 w-4 rounded border-stone-300 text-teal-700"
+          />
+          <span>Also import local Travel Preferences (checks for conflicts)</span>
+        </label>
+
+        <label className="flex items-center gap-2">
+          <input
+            type="checkbox"
+            checked={importChecklist}
+            onChange={(e) => setImportChecklist(e.target.checked)}
+            className="h-4 w-4 rounded border-stone-300 text-teal-700"
+          />
+          <span>Also import local Safety Checklist state (checks for conflicts)</span>
+        </label>
+      </div>
+
+      {resultMsg && (
+        <p
+          role="status"
+          className="mt-3 rounded-xl border border-sky-200 bg-sky-50 px-3 py-2 text-xs font-medium text-sky-900"
+        >
+          {resultMsg}
+        </p>
+      )}
+
+      <button
+        type="button"
+        disabled={
+          busy ||
+          (!importTrips &&
+            !importExpenses &&
+            !importBookings &&
+            !importGuides &&
+            !importSafetyContacts &&
+            !importPreferences &&
+            !importChecklist)
+        }
+        onClick={() => void handleConfirmImport()}
+        className="mt-3 inline-flex min-h-9 items-center gap-1.5 rounded-xl bg-amber-900 px-4 py-2 text-xs font-semibold text-white hover:bg-amber-950 disabled:opacity-60"
+      >
+        <UploadCloud className="h-4 w-4" />
+        {busy ? "Importing..." : "Confirm & Import Selected Data to Cloud"}
+      </button>
     </div>
   );
 }
@@ -482,32 +700,63 @@ const INTEREST_OPTIONS = [
   "Markets & Crafts",
 ];
 
-function LocalTravelPreferencesSection() {
-  const storedPrefs = useSyncExternalStore(
-    subscribeToStorage,
-    loadLocalTravelPreferences,
-    getServerTravelPreferencesSnapshot
-  );
-  const [savedBanner, setSavedBanner] = useState<string | null>(null);
+function TravelPreferencesSection() {
+  const {
+    travelPreferences: storedPrefs,
+    extraStorageScope,
+    extraCloudTablesNotice,
+    travelPreferencesConflict,
+    syncMode,
+    saveTravelPreferences,
+    resolveTravelPreferencesConflict,
+  } = useYatraMate();
+  const [savedBanner, setSavedBanner] = useState<{
+    tone: "success" | "warning";
+    text: string;
+  } | null>(null);
 
   return (
-    <LocalTravelPreferencesForm
-      key={storedPrefs.updatedAt}
+    <TravelPreferencesForm
+      key={`${extraStorageScope}-${storedPrefs.updatedAt}`}
       initial={storedPrefs}
+      extraStorageScope={extraStorageScope}
+      extraCloudTablesNotice={syncMode === "cloud" ? extraCloudTablesNotice : null}
+      conflict={travelPreferencesConflict}
       savedBanner={savedBanner}
-      onSaved={(msg) => setSavedBanner(msg)}
+      onSave={async (draft) => {
+        const res = await saveTravelPreferences(draft);
+        setSavedBanner({
+          tone: res.ok ? "success" : "warning",
+          text: res.message,
+        });
+      }}
+      onResolveConflict={async (choice) => {
+        const res = await resolveTravelPreferencesConflict(choice);
+        setSavedBanner({
+          tone: res.ok ? "success" : "warning",
+          text: res.message,
+        });
+      }}
     />
   );
 }
 
-function LocalTravelPreferencesForm({
+function TravelPreferencesForm({
   initial,
+  extraStorageScope,
+  extraCloudTablesNotice,
+  conflict,
   savedBanner,
-  onSaved,
+  onSave,
+  onResolveConflict,
 }: {
   initial: LocalTravelPreferences;
-  savedBanner: string | null;
-  onSaved: (message: string) => void;
+  extraStorageScope: ReturnType<typeof useYatraMate>["extraStorageScope"];
+  extraCloudTablesNotice: string | null;
+  conflict: ReturnType<typeof useYatraMate>["travelPreferencesConflict"];
+  savedBanner: { tone: "success" | "warning"; text: string } | null;
+  onSave: (draft: Omit<LocalTravelPreferences, "updatedAt">) => Promise<void>;
+  onResolveConflict: (choice: "use_cloud" | "overwrite_cloud") => Promise<void>;
 }) {
   const [travelStyle, setTravelStyle] = useState<TravelStyle>(initial.travelStyle);
   const [budgetPreference, setBudgetPreference] = useState<BudgetTier>(
@@ -517,6 +766,7 @@ function LocalTravelPreferencesForm({
     initial.foodPreference
   );
   const [interests, setInterests] = useState<string[]>(initial.interests);
+  const [saving, setSaving] = useState(false);
 
   const toggleInterest = (label: string) => {
     setInterests((prev) =>
@@ -524,22 +774,21 @@ function LocalTravelPreferencesForm({
     );
   };
 
-  const handleSavePrefs = (e: React.FormEvent) => {
+  const handleSavePrefs = async (e: React.FormEvent) => {
     e.preventDefault();
-    persistLocalTravelPreferences({
+    setSaving(true);
+    await onSave({
       travelStyle,
       budgetPreference,
       foodPreference,
       interests,
     });
-    onSaved(
-      "Saved travel preferences locally in this browser (not synced across devices)."
-    );
+    setSaving(false);
   };
 
   return (
     <form
-      onSubmit={handleSavePrefs}
+      onSubmit={(e) => void handleSavePrefs(e)}
       className="space-y-5 rounded-3xl border border-stone-200 bg-white p-5 shadow-sm sm:p-6"
     >
       <div className="flex flex-wrap items-start justify-between gap-2">
@@ -552,25 +801,70 @@ function LocalTravelPreferencesForm({
               <h2 className="text-base font-bold text-stone-900 sm:text-lg">
                 Travel Preferences
               </h2>
-              <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-amber-950">
-                Local Browser Only
-              </span>
+              <StorageScopeBadge scope={extraStorageScope} />
             </div>
             <p className="mt-0.5 text-xs text-stone-500">
-              Stored locally in this browser only — does not sync across devices
-              and does not alter your Supabase schema.
+              {extraStorageScope === "cloud"
+                ? "Synced to your signed-in Supabase account with conflict protection."
+                : "Stored locally in this browser only until cloud sync is enabled."}
             </p>
           </div>
         </div>
       </div>
 
-      {savedBanner && (
+      {extraCloudTablesNotice && (
+        <p className="rounded-2xl border border-amber-200 bg-amber-50 px-4 py-2.5 text-xs text-amber-950">
+          {extraCloudTablesNotice}
+        </p>
+      )}
+
+      {conflict && (
+        <div
+          role="alert"
+          className="space-y-2 rounded-2xl border border-amber-300 bg-amber-50 p-4 text-xs text-amber-950"
+        >
+          <div className="flex items-center gap-2 font-bold">
+            <AlertTriangle className="h-4 w-4 shrink-0 text-amber-800" />
+            <span>Preference Sync Conflict Detected</span>
+          </div>
+          <p>{conflict.message}</p>
+          <p className="text-[11px] text-amber-900">
+            Cloud version: {conflict.latestValue.travelStyle} pace ·{" "}
+            {conflict.latestValue.budgetPreference} ·{" "}
+            {conflict.latestValue.foodPreference}
+          </p>
+          <div className="flex flex-wrap gap-2 pt-1">
+            <button
+              type="button"
+              disabled={saving}
+              onClick={() => void onResolveConflict("use_cloud")}
+              className="inline-flex min-h-8 items-center rounded-xl bg-stone-900 px-3 py-1.5 font-semibold text-white hover:bg-stone-800"
+            >
+              Load Latest Cloud Preferences
+            </button>
+            <button
+              type="button"
+              disabled={saving}
+              onClick={() => void onResolveConflict("overwrite_cloud")}
+              className="inline-flex min-h-8 items-center rounded-xl border border-amber-400 bg-white px-3 py-1.5 font-semibold text-amber-950 hover:bg-amber-100"
+            >
+              Overwrite Cloud with My Changes
+            </button>
+          </div>
+        </div>
+      )}
+
+      {savedBanner && !conflict && (
         <div
           role="status"
-          className="flex items-center gap-2 rounded-2xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-xs font-medium text-emerald-900"
+          className={`flex items-center gap-2 rounded-2xl border px-4 py-2.5 text-xs font-medium ${
+            savedBanner.tone === "success"
+              ? "border-emerald-200 bg-emerald-50 text-emerald-900"
+              : "border-amber-200 bg-amber-50 text-amber-900"
+          }`}
         >
           <CheckCircle2 className="h-4 w-4 shrink-0" />
-          <span>{savedBanner}</span>
+          <span>{savedBanner.text}</span>
         </div>
       )}
 
@@ -661,10 +955,15 @@ function LocalTravelPreferencesForm({
       <div className="flex justify-end border-t border-stone-100 pt-4">
         <button
           type="submit"
-          className="inline-flex min-h-10 items-center gap-2 rounded-xl bg-stone-900 px-5 py-2 text-sm font-semibold text-white hover:bg-stone-800"
+          disabled={saving}
+          className="inline-flex min-h-10 items-center gap-2 rounded-xl bg-stone-900 px-5 py-2 text-sm font-semibold text-white hover:bg-stone-800 disabled:opacity-60"
         >
           <Save className="h-4 w-4" />
-          Save Local Preferences
+          {saving
+            ? "Saving..."
+            : extraStorageScope === "cloud"
+            ? "Save Preferences to Cloud"
+            : "Save Local Preferences"}
         </button>
       </div>
     </form>

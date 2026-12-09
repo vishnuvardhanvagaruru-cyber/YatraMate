@@ -8,6 +8,7 @@ import {
   Info,
   Navigation,
   Search,
+  SlidersHorizontal,
   UtensilsCrossed,
 } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
@@ -18,7 +19,13 @@ import { addPlaceToTripDay, isPlaceInDay } from "@/lib/trips";
 import type { DemoFoodGuide } from "@/types/travel";
 
 export function FoodView() {
-  const { trips, savedPlaceIds, saveTrip, toggleSavePlace } = useYatraMate();
+  const {
+    trips,
+    savedPlaceIds,
+    travelPreferences: preferences,
+    saveTrip,
+    toggleSavePlace,
+  } = useYatraMate();
   const [query, setQuery] = useState("");
   const [tagFilter, setTagFilter] = useState<string>("all");
   const [selectedTripId, setSelectedTripId] = useState("");
@@ -51,9 +58,13 @@ export function FoodView() {
     );
   }, [effectiveDay, targetTrip]);
 
+  const prefersVegetarian =
+    preferences.foodPreference === "Vegetarian" ||
+    preferences.foodPreference === "Vegan-Friendly";
+
   const filteredFood = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return DEMO_FOOD_GUIDES.filter((item) => {
+    const list = DEMO_FOOD_GUIDES.filter((item) => {
       if (
         tagFilter !== "all" &&
         !item.dietaryTags.includes(
@@ -72,7 +83,16 @@ export function FoodView() {
       }
       return true;
     });
-  }, [query, tagFilter]);
+
+    if (prefersVegetarian && tagFilter === "all") {
+      return [...list].sort((a, b) => {
+        const aVeg = a.dietaryTags.includes("Vegetarian") ? 1 : 0;
+        const bVeg = b.dietaryTags.includes("Vegetarian") ? 1 : 0;
+        return bVeg - aVeg;
+      });
+    }
+    return list;
+  }, [prefersVegetarian, query, tagFilter]);
 
   const getLinkedPlace = (guide: DemoFoodGuide) =>
     MOCK_PLACES.find((p) => p.id === guide.placeId) ?? null;
@@ -230,6 +250,38 @@ export function FoodView() {
                   {tag === "all" ? "All Dining" : tag}
                 </button>
               ))}
+            </div>
+          </div>
+
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-stone-200 bg-stone-50/70 px-3.5 py-2 text-xs">
+            <div className="flex flex-wrap items-center gap-2 text-stone-700">
+              <SlidersHorizontal className="h-3.5 w-3.5 text-teal-700" />
+              <span>
+                Profile food preference:{" "}
+                <strong className="text-stone-900">
+                  {preferences.foodPreference}
+                </strong>
+                {prefersVegetarian
+                  ? " — Vegetarian spots prioritized first."
+                  : ""}
+              </span>
+            </div>
+            <div className="flex items-center gap-3">
+              {prefersVegetarian && tagFilter !== "Vegetarian" && (
+                <button
+                  type="button"
+                  onClick={() => setTagFilter("Vegetarian")}
+                  className="font-semibold text-teal-700 hover:text-teal-800"
+                >
+                  Filter Vegetarian Only
+                </button>
+              )}
+              <Link
+                href="/profile"
+                className="font-semibold text-stone-700 hover:text-stone-900"
+              >
+                Update in Profile
+              </Link>
             </div>
           </div>
         </section>

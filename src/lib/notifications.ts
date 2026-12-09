@@ -10,7 +10,7 @@ import type { Trip } from "@/types/travel";
 
 export interface InAppNotification {
   id: string;
-  kind: "reminder" | "demo";
+  kind: "reminder";
   title: string;
   body: string;
   actionLabel: string;
@@ -33,7 +33,7 @@ export function buildInAppNotifications(options: {
       title: `${options.pendingLocalCount} local ${
         options.pendingLocalCount === 1 ? "trip" : "trips"
       } waiting to import`,
-      body: "You created or kept demo trips in this browser. Review and import them safely in Saved Trips.",
+      body: "You created or kept local trips in this browser. Review and import them safely in Saved Trips.",
       actionLabel: "Open Saved Trips",
       actionHref: "/trips",
     });
@@ -92,25 +92,6 @@ export function buildInAppNotifications(options: {
       });
     }
   }
-
-  // Clearly labeled demo notices (no live weather alerts or real booking confirmations)
-  items.push({
-    id: "notif-demo-weather-check",
-    kind: "demo",
-    title: "Demo Reminder: Review Seasonal Packing Guide",
-    body: "Sample demo notice only (not a live weather alert). Check official local forecasts before departure.",
-    actionLabel: "View Weather Guide",
-    actionHref: "/weather",
-  });
-
-  items.push({
-    id: "notif-demo-safety-prep",
-    kind: "demo",
-    title: "Demo Reminder: Complete Your Safety Checklist",
-    body: "Sample demo notice only. YatraMate is a planning tool and does not dispatch emergency help.",
-    actionLabel: "Open Safety Info",
-    actionHref: "/safety",
-  });
 
   return items;
 }

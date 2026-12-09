@@ -65,8 +65,8 @@ export function NotificationsView() {
                   Notifications Center
                 </h1>
                 <p className="text-xs text-stone-500 sm:text-sm">
-                  In-app trip reminders and labeled demo notices ({activeNotifications.length}{" "}
-                  active).
+                  In-app reminders computed directly from your saved trips (
+                  {activeNotifications.length} active).
                 </p>
               </div>
             </div>
@@ -89,9 +89,9 @@ export function NotificationsView() {
           >
             <Info className="mt-0.5 h-4 w-4 shrink-0 text-teal-700" />
             <span>
-              Reminders are computed locally in your browser from your trip
-              dates, empty days, and budgets. YatraMate does not send mobile
-              push alerts, live weather alerts, or real booking confirmations.
+              Reminders are derived locally from your trip start dates, empty
+              itinerary days, budgets, and pending cloud imports. YatraMate does
+              not send push alerts, live weather alerts, or booking emails.
             </span>
           </div>
         </section>
@@ -102,7 +102,7 @@ export function NotificationsView() {
               All caught up!
             </p>
             <p className="mt-1 text-xs text-stone-500">
-              No active notifications right now.
+              No active trip reminders right now.
             </p>
           </section>
         ) : (
@@ -110,22 +110,12 @@ export function NotificationsView() {
             {activeNotifications.map((item) => (
               <article
                 key={item.id}
-                className={`rounded-3xl border p-5 shadow-sm ${
-                  item.kind === "demo"
-                    ? "border-amber-200 bg-amber-50/60"
-                    : "border-stone-200 bg-white"
-                }`}
+                className="rounded-3xl border border-stone-200 bg-white p-5 shadow-sm"
               >
                 <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
                   <div>
-                    <span
-                      className={`inline-block rounded-full px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wide ${
-                        item.kind === "demo"
-                          ? "bg-amber-200 text-amber-950"
-                          : "bg-teal-50 text-teal-800 ring-1 ring-teal-200"
-                      }`}
-                    >
-                      {item.kind === "demo" ? "Demo Notice" : "Trip Reminder"}
+                    <span className="inline-block rounded-full bg-teal-50 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-teal-800 ring-1 ring-teal-200">
+                      Trip Reminder
                     </span>
                     <h2 className="mt-2 text-sm font-bold text-stone-900 sm:text-base">
                       {item.title}

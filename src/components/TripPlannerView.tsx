@@ -1,5 +1,7 @@
 "use client";
 
+import { OsmGeocodeButton } from "@/components/OsmGeocodeButton";
+
 import { useMemo, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import {
@@ -96,6 +98,12 @@ function TripPlannerInner({
   const [customTime, setCustomTime] = useState("10:00");
   const [customCost, setCustomCost] = useState("0");
   const [customNotes, setCustomNotes] = useState("");
+  const [customAddress, setCustomAddress] = useState<string | undefined>(
+    undefined
+  );
+  const [customCoords, setCustomCoords] = useState<
+    { lat: number; lng: number } | undefined
+  >(undefined);
 
   const baseTrip = useMemo(() => {
     if (tripIdParam) {
@@ -310,6 +318,8 @@ function TripPlannerInner({
       timeSlot: customTime || "10:00",
       notes: customNotes.trim(),
       estimatedCostInr: Number.isNaN(parsedCost) ? 0 : Math.max(0, parsedCost),
+      address: customAddress,
+      coordinates: customCoords,
     };
 
     setDraft((prev) => ({
@@ -324,6 +334,8 @@ function TripPlannerInner({
     setCustomTitle("");
     setCustomNotes("");
     setCustomCost("0");
+    setCustomAddress(undefined);
+    setCustomCoords(undefined);
     setStatusMessage({
       tone: "success",
       text: `Added "${trimmedTitle}" to Day ${activeDay.dayNumber}.`,
@@ -906,7 +918,11 @@ function TripPlannerInner({
                       type="text"
                       aria-label="Custom stop name"
                       value={customTitle}
-                      onChange={(e) => setCustomTitle(e.target.value)}
+                      onChange={(e) => {
+                        setCustomTitle(e.target.value);
+                        setCustomAddress(undefined);
+                        setCustomCoords(undefined);
+                      }}
                       placeholder="Place or activity name"
                       className="rounded-xl border border-stone-300 bg-white px-3 py-2 text-xs text-stone-900 outline-none focus:border-teal-600 sm:col-span-2"
                     />
@@ -950,6 +966,21 @@ function TripPlannerInner({
                       placeholder="Est. INR"
                       className="w-full rounded-xl border border-stone-300 bg-white px-3 py-2 text-xs text-stone-900 outline-none focus:border-teal-600 sm:w-28"
                     />
+                    <OsmGeocodeButton
+                      queryText={customTitle}
+                      destinationHint={draft.destination}
+                      onResolved={(resolved) => {
+                        setCustomAddress(resolved.displayName);
+                        setCustomCoords(resolved.coordinates);
+                        setStatusMessage({
+                          tone: "success",
+                          text: `Matched "${resolved.displayName}" via OpenStreetMap. Click Add Stop to save it with coordinates.`,
+                        });
+                      }}
+                      onError={(msg) =>
+                        setStatusMessage({ tone: "warning", text: msg })
+                      }
+                    />
                     <button
                       type="submit"
                       className="inline-flex min-h-9 items-center justify-center gap-1.5 rounded-xl bg-stone-900 px-4 py-2 text-xs font-semibold text-white transition hover:bg-stone-800"
@@ -958,6 +989,12 @@ function TripPlannerInner({
                       Add Stop
                     </button>
                   </div>
+                  {customCoords && (
+                    <p className="mt-2 text-[11px] text-teal-800">
+                      Pinned via © OpenStreetMap contributors ({customCoords.lat.toFixed(4)},{" "}
+                      {customCoords.lng.toFixed(4)}): {customAddress}
+                    </p>
+                  )}
                 </form>
               </div>
             )}

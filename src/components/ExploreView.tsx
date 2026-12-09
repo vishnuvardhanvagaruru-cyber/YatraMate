@@ -1,5 +1,7 @@
 "use client";
 
+import { ExploreOsmSearch } from "@/components/ExploreOsmSearch";
+
 import Link from "next/link";
 import { useMemo, useState } from "react";
 import {
@@ -199,6 +201,15 @@ export function ExploreView() {
   return (
     <AppShell>
       <div className="space-y-6">
+        <ExploreOsmSearch
+          targetTrip={targetTrip}
+          effectiveDay={effectiveDay}
+          savedPlaceIds={savedPlaceIds}
+          onToggleSavePlace={toggleSavePlace}
+          onSaveTrip={saveTrip}
+          onNotify={setStatusMessage}
+        />
+
         {/* Header & Target Trip Day Selector */}
         <section className="rounded-3xl border border-stone-200 bg-white p-5 shadow-sm sm:p-6">
           <div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
@@ -458,10 +469,12 @@ export function ExploreView() {
                         {place.durationLabel}
                       </span>
                       <span className="rounded-lg bg-stone-50 px-2 py-1 font-semibold text-stone-800">
-                        Est.{" "}
-                        {place.estimatedCostInr === 0
-                          ? "Free"
-                          : formatInr(place.estimatedCostInr)}
+                        {place.priceNote ??
+                          `Est. ${
+                            place.estimatedCostInr === 0
+                              ? "Free"
+                              : formatInr(place.estimatedCostInr)
+                          }`}
                       </span>
                     </div>
                   </div>

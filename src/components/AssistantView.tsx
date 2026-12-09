@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useMemo, useState } from "react";
 import {
   Bot,
@@ -34,7 +35,7 @@ const QUICK_PROMPTS = [
 ];
 
 export function AssistantView() {
-  const { trips, saveTrip } = useYatraMate();
+  const { trips, travelPreferences: preferences, saveTrip } = useYatraMate();
   const [selectedTripId, setSelectedTripId] = useState("");
   const [selectedDay, setSelectedDay] = useState(1);
   const [prompt, setPrompt] = useState("");
@@ -75,6 +76,7 @@ export function AssistantView() {
       prompt: trimmed,
       trip: targetTrip,
       dayNumber: effectiveDay,
+      preferences,
     });
 
     setTurns((prev) => [
@@ -135,8 +137,14 @@ export function AssistantView() {
               </div>
               <p className="mt-1 text-xs text-stone-500 sm:text-sm">
                 Ask for day stops, budget checks, seasonal packing, temples, or
-                food suggestions based on your trip and our curated sample
-                catalog.
+                food suggestions tailored to your saved preferences ({preferences.travelStyle} ·{" "}
+                {preferences.budgetPreference} · {preferences.foodPreference}).{" "}
+                <Link
+                  href="/profile"
+                  className="font-semibold text-teal-700 hover:underline"
+                >
+                  Edit preferences
+                </Link>
               </p>
             </div>
 

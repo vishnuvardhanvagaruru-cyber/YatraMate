@@ -119,12 +119,12 @@ const TRIP_TOOLS_NAV = [
   },
   {
     href: "/guides",
-    label: "Guides (Demo)",
+    label: "Guide Contacts",
     icon: UserCheck,
   },
   {
     href: "/tickets",
-    label: "Tickets (Demo)",
+    label: "Travel Bookings",
     icon: Ticket,
   },
 ];

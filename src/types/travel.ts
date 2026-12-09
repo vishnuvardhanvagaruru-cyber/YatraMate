@@ -22,6 +22,8 @@ export interface Place {
   address: string;
   durationLabel: string;
   coordinates?: Coordinates;
+  source?: "sample" | "osm";
+  priceNote?: string;
 }
 
 export interface ItineraryActivity {
@@ -82,6 +84,7 @@ export interface CustomExpense {
   amountInr: number;
   note: string;
   createdAt: string;
+  updatedAt?: string;
 }
 
 export interface DemoSeasonalWeather {
@@ -191,4 +194,49 @@ export interface LocalTravelPreferences {
   interests: string[];
   foodPreference: FoodPreference;
   updatedAt: string;
+}
+
+export interface PersonalSafetyContact {
+  id: string;
+  label: string;
+  contactDetail: string;
+  note: string;
+  createdAt: string;
+  updatedAt?: string;
+}
+
+export type BookingRecordType =
+  | "bus"
+  | "train"
+  | "flight"
+  | "stay"
+  | "other";
+
+export interface UserBookingRecord {
+  id: string;
+  recordType: BookingRecordType;
+  title: string;
+  providerName: string;
+  referenceCode: string;
+  fromCity: string;
+  toCity: string;
+  eventDate: string;
+  travelers: number;
+  amountInr: number;
+  tripId?: string;
+  notes: string;
+  createdAt: string;
+  updatedAt?: string;
+}
+
+export interface UserGuideContact {
+  id: string;
+  name: string;
+  destination: string;
+  contactInfo: string;
+  languages: string;
+  tripId?: string;
+  notes: string;
+  createdAt: string;
+  updatedAt?: string;
 }

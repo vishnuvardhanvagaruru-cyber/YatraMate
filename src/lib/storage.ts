@@ -3,10 +3,11 @@ import { DEFAULT_USER_PROFILE } from "@/lib/cloudProfile";
 import { validateAndNormalizeTrip } from "@/lib/validation";
 import type {
   CustomExpense,
-  DemoGuideRequest,
-  DemoTicketReservation,
   LocalTravelPreferences,
+  PersonalSafetyContact,
   Trip,
+  UserBookingRecord,
+  UserGuideContact,
   UserProfile,
 } from "@/types/travel";
 
@@ -14,17 +15,23 @@ const TRIPS_STORAGE_KEY = "yatramate_v2_trips";
 const SAVED_PLACES_STORAGE_KEY = "yatramate_v2_saved_place_ids";
 const DEMO_PROFILE_STORAGE_KEY = "yatramate_v2_demo_profile";
 const CUSTOM_EXPENSES_STORAGE_KEY = "yatramate_v2_custom_expenses";
-const GUIDE_REQUESTS_STORAGE_KEY = "yatramate_v2_demo_guide_requests";
-const TICKET_RESERVATIONS_STORAGE_KEY = "yatramate_v2_demo_ticket_reservations";
 const TRAVEL_PREFS_STORAGE_KEY = "yatramate_v2_local_travel_preferences";
 const DISMISSED_NOTIF_STORAGE_KEY = "yatramate_v2_dismissed_notifications";
+const SAFETY_CHECKLIST_STORAGE_KEY = "yatramate_v2_safety_checklist";
+const PERSONAL_SAFETY_CONTACTS_STORAGE_KEY = "yatramate_v2_personal_safety_contacts";
+const USER_BOOKING_RECORDS_STORAGE_KEY = "yatramate_v2_user_booking_records";
+const USER_GUIDE_CONTACTS_STORAGE_KEY = "yatramate_v2_user_guide_contacts";
 const IMPORTED_MAP_PREFIX = "yatramate_v2_imported_";
+const IMPORTED_EXTRAS_MAP_PREFIX = "yatramate_v2_imported_extras_";
 const STORAGE_EVENT = "yatramate-storage-change";
+
 const DEFAULT_SAVED_PLACE_IDS = ["place-amber-fort", "place-lmb-johari"];
+const DEFAULT_SAFETY_CHECKLIST_IDS = ["chk-id"];
 const EMPTY_EXPENSES: CustomExpense[] = [];
-const EMPTY_GUIDE_REQUESTS: DemoGuideRequest[] = [];
-const EMPTY_TICKETS: DemoTicketReservation[] = [];
 const EMPTY_STRING_ARRAY: string[] = [];
+const EMPTY_PERSONAL_CONTACTS: PersonalSafetyContact[] = [];
+const EMPTY_BOOKING_RECORDS: UserBookingRecord[] = [];
+const EMPTY_GUIDE_CONTACTS: UserGuideContact[] = [];
 
 export const DEFAULT_LOCAL_TRAVEL_PREFERENCES: LocalTravelPreferences = {
   travelStyle: "Balanced",
@@ -46,17 +53,23 @@ let cachedProfileValue: UserProfile = DEFAULT_USER_PROFILE;
 let cachedExpensesRaw: string | null | undefined;
 let cachedExpensesValue: CustomExpense[] = EMPTY_EXPENSES;
 
-let cachedGuideReqsRaw: string | null | undefined;
-let cachedGuideReqsValue: DemoGuideRequest[] = EMPTY_GUIDE_REQUESTS;
-
-let cachedTicketsRaw: string | null | undefined;
-let cachedTicketsValue: DemoTicketReservation[] = EMPTY_TICKETS;
-
 let cachedPrefsRaw: string | null | undefined;
 let cachedPrefsValue: LocalTravelPreferences = DEFAULT_LOCAL_TRAVEL_PREFERENCES;
 
 let cachedDismissedRaw: string | null | undefined;
 let cachedDismissedValue: string[] = EMPTY_STRING_ARRAY;
+
+let cachedChecklistRaw: string | null | undefined;
+let cachedChecklistValue: string[] = DEFAULT_SAFETY_CHECKLIST_IDS;
+
+let cachedPersonalContactsRaw: string | null | undefined;
+let cachedPersonalContactsValue: PersonalSafetyContact[] = EMPTY_PERSONAL_CONTACTS;
+
+let cachedBookingRecordsRaw: string | null | undefined;
+let cachedBookingRecordsValue: UserBookingRecord[] = EMPTY_BOOKING_RECORDS;
+
+let cachedGuideContactsRaw: string | null | undefined;
+let cachedGuideContactsValue: UserGuideContact[] = EMPTY_GUIDE_CONTACTS;
 
 function emitStorageChange(): void {
   if (typeof window !== "undefined") {
@@ -93,20 +106,28 @@ export function getServerExpensesSnapshot(): CustomExpense[] {
   return EMPTY_EXPENSES;
 }
 
-export function getServerGuideRequestsSnapshot(): DemoGuideRequest[] {
-  return EMPTY_GUIDE_REQUESTS;
-}
-
-export function getServerTicketsSnapshot(): DemoTicketReservation[] {
-  return EMPTY_TICKETS;
-}
-
 export function getServerTravelPreferencesSnapshot(): LocalTravelPreferences {
   return DEFAULT_LOCAL_TRAVEL_PREFERENCES;
 }
 
 export function getServerDismissedNotificationsSnapshot(): string[] {
   return EMPTY_STRING_ARRAY;
+}
+
+export function getServerSafetyChecklistSnapshot(): string[] {
+  return DEFAULT_SAFETY_CHECKLIST_IDS;
+}
+
+export function getServerPersonalSafetyContactsSnapshot(): PersonalSafetyContact[] {
+  return EMPTY_PERSONAL_CONTACTS;
+}
+
+export function getServerUserBookingRecordsSnapshot(): UserBookingRecord[] {
+  return EMPTY_BOOKING_RECORDS;
+}
+
+export function getServerUserGuideContactsSnapshot(): UserGuideContact[] {
+  return EMPTY_GUIDE_CONTACTS;
 }
 
 export function loadTrips(): Trip[] {
@@ -149,10 +170,6 @@ export function persistTrips(trips: Trip[]): void {
   }
 }
 
-/**
- * Saves or updates a trip in localStorage Demo Mode while guaranteeing that
- * once a trip is saved, its destination cannot be modified.
- */
 export function saveLocalTrip(
   existingTrips: Trip[],
   candidate: Trip
@@ -268,6 +285,72 @@ export function markLocalTripsImported(userId: string, importedIds: string[]): v
   }
 }
 
+export type ExtraImportCategory =
+  | "expenses"
+  | "bookings"
+  | "guides"
+  | "safetyContacts";
+
+export type ImportedExtrasMap = Record<ExtraImportCategory, string[]>;
+
+const EMPTY_IMPORTED_EXTRAS_MAP: ImportedExtrasMap = {
+  expenses: [],
+  bookings: [],
+  guides: [],
+  safetyContacts: [],
+};
+
+export function loadImportedExtrasMap(userId: string): ImportedExtrasMap {
+  if (typeof window === "undefined" || !userId) {
+    return EMPTY_IMPORTED_EXTRAS_MAP;
+  }
+  try {
+    const raw = window.localStorage.getItem(
+      `${IMPORTED_EXTRAS_MAP_PREFIX}${userId}`
+    );
+    if (!raw) return EMPTY_IMPORTED_EXTRAS_MAP;
+    const parsed = JSON.parse(raw) as Partial<ImportedExtrasMap>;
+    return {
+      expenses: Array.isArray(parsed.expenses) ? parsed.expenses : [],
+      bookings: Array.isArray(parsed.bookings) ? parsed.bookings : [],
+      guides: Array.isArray(parsed.guides) ? parsed.guides : [],
+      safetyContacts: Array.isArray(parsed.safetyContacts)
+        ? parsed.safetyContacts
+        : [],
+    };
+  } catch {
+    return EMPTY_IMPORTED_EXTRAS_MAP;
+  }
+}
+
+export function markExtraRecordsImported(
+  userId: string,
+  updates: Partial<Record<ExtraImportCategory, string[]>>
+): ImportedExtrasMap {
+  if (typeof window === "undefined" || !userId) {
+    return EMPTY_IMPORTED_EXTRAS_MAP;
+  }
+  const current = loadImportedExtrasMap(userId);
+  const next: ImportedExtrasMap = {
+    expenses: Array.from(new Set([...current.expenses, ...(updates.expenses ?? [])])),
+    bookings: Array.from(new Set([...current.bookings, ...(updates.bookings ?? [])])),
+    guides: Array.from(new Set([...current.guides, ...(updates.guides ?? [])])),
+    safetyContacts: Array.from(
+      new Set([...current.safetyContacts, ...(updates.safetyContacts ?? [])])
+    ),
+  };
+  try {
+    window.localStorage.setItem(
+      `${IMPORTED_EXTRAS_MAP_PREFIX}${userId}`,
+      JSON.stringify(next)
+    );
+    emitStorageChange();
+  } catch {
+    // Ignore storage quota errors
+  }
+  return next;
+}
+
 export function loadDemoProfile(): UserProfile {
   if (typeof window === "undefined") {
     return DEFAULT_USER_PROFILE;
@@ -376,68 +459,6 @@ export function persistCustomExpenses(expenses: CustomExpense[]): void {
   }
 }
 
-export function loadDemoGuideRequests(): DemoGuideRequest[] {
-  if (typeof window === "undefined") return EMPTY_GUIDE_REQUESTS;
-  try {
-    const raw = window.localStorage.getItem(GUIDE_REQUESTS_STORAGE_KEY);
-    if (raw === cachedGuideReqsRaw) return cachedGuideReqsValue;
-    cachedGuideReqsRaw = raw;
-    if (!raw) {
-      cachedGuideReqsValue = EMPTY_GUIDE_REQUESTS;
-      return cachedGuideReqsValue;
-    }
-    const parsed = JSON.parse(raw) as DemoGuideRequest[];
-    cachedGuideReqsValue = Array.isArray(parsed) ? parsed : EMPTY_GUIDE_REQUESTS;
-    return cachedGuideReqsValue;
-  } catch {
-    return EMPTY_GUIDE_REQUESTS;
-  }
-}
-
-export function persistDemoGuideRequests(items: DemoGuideRequest[]): void {
-  if (typeof window === "undefined") return;
-  try {
-    const serialized = JSON.stringify(items);
-    cachedGuideReqsRaw = serialized;
-    cachedGuideReqsValue = items;
-    window.localStorage.setItem(GUIDE_REQUESTS_STORAGE_KEY, serialized);
-    emitStorageChange();
-  } catch {
-    // Ignore storage quota errors
-  }
-}
-
-export function loadDemoTicketReservations(): DemoTicketReservation[] {
-  if (typeof window === "undefined") return EMPTY_TICKETS;
-  try {
-    const raw = window.localStorage.getItem(TICKET_RESERVATIONS_STORAGE_KEY);
-    if (raw === cachedTicketsRaw) return cachedTicketsValue;
-    cachedTicketsRaw = raw;
-    if (!raw) {
-      cachedTicketsValue = EMPTY_TICKETS;
-      return cachedTicketsValue;
-    }
-    const parsed = JSON.parse(raw) as DemoTicketReservation[];
-    cachedTicketsValue = Array.isArray(parsed) ? parsed : EMPTY_TICKETS;
-    return cachedTicketsValue;
-  } catch {
-    return EMPTY_TICKETS;
-  }
-}
-
-export function persistDemoTicketReservations(items: DemoTicketReservation[]): void {
-  if (typeof window === "undefined") return;
-  try {
-    const serialized = JSON.stringify(items);
-    cachedTicketsRaw = serialized;
-    cachedTicketsValue = items;
-    window.localStorage.setItem(TICKET_RESERVATIONS_STORAGE_KEY, serialized);
-    emitStorageChange();
-  } catch {
-    // Ignore storage quota errors
-  }
-}
-
 export function loadLocalTravelPreferences(): LocalTravelPreferences {
   if (typeof window === "undefined") return DEFAULT_LOCAL_TRAVEL_PREFERENCES;
   try {
@@ -511,6 +532,140 @@ export function persistDismissedNotificationIds(ids: string[]): void {
     cachedDismissedRaw = serialized;
     cachedDismissedValue = ids;
     window.localStorage.setItem(DISMISSED_NOTIF_STORAGE_KEY, serialized);
+    emitStorageChange();
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export function loadSafetyChecklistIds(): string[] {
+  if (typeof window === "undefined") return DEFAULT_SAFETY_CHECKLIST_IDS;
+  try {
+    const raw = window.localStorage.getItem(SAFETY_CHECKLIST_STORAGE_KEY);
+    if (raw === cachedChecklistRaw) return cachedChecklistValue;
+    cachedChecklistRaw = raw;
+    if (!raw) {
+      cachedChecklistValue = DEFAULT_SAFETY_CHECKLIST_IDS;
+      return cachedChecklistValue;
+    }
+    const parsed = JSON.parse(raw) as string[];
+    cachedChecklistValue = Array.isArray(parsed)
+      ? parsed
+      : DEFAULT_SAFETY_CHECKLIST_IDS;
+    return cachedChecklistValue;
+  } catch {
+    return DEFAULT_SAFETY_CHECKLIST_IDS;
+  }
+}
+
+export function persistSafetyChecklistIds(ids: string[]): void {
+  if (typeof window === "undefined") return;
+  try {
+    const serialized = JSON.stringify(ids);
+    cachedChecklistRaw = serialized;
+    cachedChecklistValue = ids;
+    window.localStorage.setItem(SAFETY_CHECKLIST_STORAGE_KEY, serialized);
+    emitStorageChange();
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export function loadPersonalSafetyContacts(): PersonalSafetyContact[] {
+  if (typeof window === "undefined") return EMPTY_PERSONAL_CONTACTS;
+  try {
+    const raw = window.localStorage.getItem(PERSONAL_SAFETY_CONTACTS_STORAGE_KEY);
+    if (raw === cachedPersonalContactsRaw) return cachedPersonalContactsValue;
+    cachedPersonalContactsRaw = raw;
+    if (!raw) {
+      cachedPersonalContactsValue = EMPTY_PERSONAL_CONTACTS;
+      return cachedPersonalContactsValue;
+    }
+    const parsed = JSON.parse(raw) as PersonalSafetyContact[];
+    cachedPersonalContactsValue = Array.isArray(parsed)
+      ? parsed
+      : EMPTY_PERSONAL_CONTACTS;
+    return cachedPersonalContactsValue;
+  } catch {
+    return EMPTY_PERSONAL_CONTACTS;
+  }
+}
+
+export function persistPersonalSafetyContacts(
+  contacts: PersonalSafetyContact[]
+): void {
+  if (typeof window === "undefined") return;
+  try {
+    const serialized = JSON.stringify(contacts);
+    cachedPersonalContactsRaw = serialized;
+    cachedPersonalContactsValue = contacts;
+    window.localStorage.setItem(PERSONAL_SAFETY_CONTACTS_STORAGE_KEY, serialized);
+    emitStorageChange();
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export function loadUserBookingRecords(): UserBookingRecord[] {
+  if (typeof window === "undefined") return EMPTY_BOOKING_RECORDS;
+  try {
+    const raw = window.localStorage.getItem(USER_BOOKING_RECORDS_STORAGE_KEY);
+    if (raw === cachedBookingRecordsRaw) return cachedBookingRecordsValue;
+    cachedBookingRecordsRaw = raw;
+    if (!raw) {
+      cachedBookingRecordsValue = EMPTY_BOOKING_RECORDS;
+      return cachedBookingRecordsValue;
+    }
+    const parsed = JSON.parse(raw) as UserBookingRecord[];
+    cachedBookingRecordsValue = Array.isArray(parsed)
+      ? parsed
+      : EMPTY_BOOKING_RECORDS;
+    return cachedBookingRecordsValue;
+  } catch {
+    return EMPTY_BOOKING_RECORDS;
+  }
+}
+
+export function persistUserBookingRecords(records: UserBookingRecord[]): void {
+  if (typeof window === "undefined") return;
+  try {
+    const serialized = JSON.stringify(records);
+    cachedBookingRecordsRaw = serialized;
+    cachedBookingRecordsValue = records;
+    window.localStorage.setItem(USER_BOOKING_RECORDS_STORAGE_KEY, serialized);
+    emitStorageChange();
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export function loadUserGuideContacts(): UserGuideContact[] {
+  if (typeof window === "undefined") return EMPTY_GUIDE_CONTACTS;
+  try {
+    const raw = window.localStorage.getItem(USER_GUIDE_CONTACTS_STORAGE_KEY);
+    if (raw === cachedGuideContactsRaw) return cachedGuideContactsValue;
+    cachedGuideContactsRaw = raw;
+    if (!raw) {
+      cachedGuideContactsValue = EMPTY_GUIDE_CONTACTS;
+      return cachedGuideContactsValue;
+    }
+    const parsed = JSON.parse(raw) as UserGuideContact[];
+    cachedGuideContactsValue = Array.isArray(parsed)
+      ? parsed
+      : EMPTY_GUIDE_CONTACTS;
+    return cachedGuideContactsValue;
+  } catch {
+    return EMPTY_GUIDE_CONTACTS;
+  }
+}
+
+export function persistUserGuideContacts(contacts: UserGuideContact[]): void {
+  if (typeof window === "undefined") return;
+  try {
+    const serialized = JSON.stringify(contacts);
+    cachedGuideContactsRaw = serialized;
+    cachedGuideContactsValue = contacts;
+    window.localStorage.setItem(USER_GUIDE_CONTACTS_STORAGE_KEY, serialized);
     emitStorageChange();
   } catch {
     // Ignore storage quota errors

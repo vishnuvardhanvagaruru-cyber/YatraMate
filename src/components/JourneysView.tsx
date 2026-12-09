@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useMemo, useState, useSyncExternalStore } from "react";
+import { useMemo, useState } from "react";
 import {
   ArrowRight,
   Calendar,
@@ -14,6 +14,7 @@ import {
   Wallet,
 } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
+import { StorageScopeBadge } from "@/components/StorageScopeBadge";
 import { useYatraMate } from "@/components/YatraMateProvider";
 import {
   addDaysToDateString,
@@ -22,30 +23,21 @@ import {
   getTodayDateString,
   parseLocalDate,
 } from "@/lib/date";
-import {
-  getServerGuideRequestsSnapshot,
-  getServerTicketsSnapshot,
-  loadDemoGuideRequests,
-  loadDemoTicketReservations,
-  subscribeToStorage,
-} from "@/lib/storage";
 import { countPlannedActivities } from "@/lib/trips";
 
 type JourneyFilter = "all" | "upcoming" | "past" | "draft";
 
 export function JourneysView() {
-  const { trips, pendingLocalTrips, syncMode, authLoading, cloudLoading } =
-    useYatraMate();
-  const guideRequests = useSyncExternalStore(
-    subscribeToStorage,
-    loadDemoGuideRequests,
-    getServerGuideRequestsSnapshot
-  );
-  const ticketReservations = useSyncExternalStore(
-    subscribeToStorage,
-    loadDemoTicketReservations,
-    getServerTicketsSnapshot
-  );
+  const {
+    trips,
+    pendingLocalTrips,
+    bookingRecords,
+    guideContacts,
+    extraStorageScope,
+    syncMode,
+    authLoading,
+    cloudLoading,
+  } = useYatraMate();
 
   const [filter, setFilter] = useState<JourneyFilter>("all");
   const todayStr = getTodayDateString();
@@ -308,42 +300,50 @@ export function JourneysView() {
           </section>
         )}
 
-        {/* Local Demo Reservations & Guide Requests Summary */}
+        {/* Personal Booking Notes & Guide Contacts Summary */}
         <section className="grid gap-6 md:grid-cols-2">
           <div className="rounded-3xl border border-stone-200 bg-white p-5 shadow-sm">
-            <div className="flex items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <Ticket className="h-4 w-4 text-teal-700" />
                 <h2 className="text-sm font-bold text-stone-900">
-                  Simulated Tickets ({ticketReservations.length})
+                  My Travel Bookings ({bookingRecords.length})
                 </h2>
               </div>
-              <Link
-                href="/tickets"
-                className="text-xs font-semibold text-teal-700 hover:text-teal-800"
-              >
-                Open Tickets
-              </Link>
+              <div className="flex items-center gap-2">
+                <StorageScopeBadge scope={extraStorageScope} />
+                <Link
+                  href="/tickets"
+                  className="text-xs font-semibold text-teal-700 hover:text-teal-800"
+                >
+                  Manage
+                </Link>
+              </div>
             </div>
-            {ticketReservations.length === 0 ? (
+            {bookingRecords.length === 0 ? (
               <p className="mt-2 text-xs text-stone-500">
-                No simulated ticket reservations saved locally yet.
+                No booking or transit notes saved yet.
               </p>
             ) : (
               <ul className="mt-3 space-y-2 text-xs">
-                {ticketReservations.slice(0, 4).map((t) => (
+                {bookingRecords.slice(0, 4).map((b) => (
                   <li
-                    key={t.id}
+                    key={b.id}
                     className="rounded-2xl border border-stone-200 bg-stone-50 p-3"
                   >
-                    <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold uppercase text-amber-900">
-                      Demo Simulation — Not a Real Ticket
+                    <span className="rounded-full bg-stone-200/70 px-2 py-0.5 text-[10px] font-semibold uppercase text-stone-700">
+                      Personal Record · {b.recordType}
                     </span>
                     <p className="mt-1 font-bold text-stone-900">
-                      {t.fromCity} → {t.toCity} ({t.routeCode})
+                      {b.title}
+                      {b.referenceCode ? ` · Ref ${b.referenceCode}` : ""}
                     </p>
                     <p className="text-[11px] text-stone-600">
-                      {formatLocalDate(t.travelDate)} · {t.passengers} passengers
+                      {b.fromCity && b.toCity
+                        ? `${b.fromCity} → ${b.toCity} · `
+                        : ""}
+                      {formatLocalDate(b.eventDate)} · {b.travelers}{" "}
+                      {b.travelers === 1 ? "traveler" : "travelers"}
                     </p>
                   </li>
                 ))}
@@ -352,37 +352,41 @@ export function JourneysView() {
           </div>
 
           <div className="rounded-3xl border border-stone-200 bg-white p-5 shadow-sm">
-            <div className="flex items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <UserCheck className="h-4 w-4 text-teal-700" />
                 <h2 className="text-sm font-bold text-stone-900">
-                  Simulated Guide Requests ({guideRequests.length})
+                  My Guide &amp; Host Contacts ({guideContacts.length})
                 </h2>
               </div>
-              <Link
-                href="/guides"
-                className="text-xs font-semibold text-teal-700 hover:text-teal-800"
-              >
-                Open Guides
-              </Link>
+              <div className="flex items-center gap-2">
+                <StorageScopeBadge scope={extraStorageScope} />
+                <Link
+                  href="/guides"
+                  className="text-xs font-semibold text-teal-700 hover:text-teal-800"
+                >
+                  Manage
+                </Link>
+              </div>
             </div>
-            {guideRequests.length === 0 ? (
+            {guideContacts.length === 0 ? (
               <p className="mt-2 text-xs text-stone-500">
-                No simulated guide requests saved locally yet.
+                No personal guide or host contacts saved yet.
               </p>
             ) : (
               <ul className="mt-3 space-y-2 text-xs">
-                {guideRequests.slice(0, 4).map((g) => (
+                {guideContacts.slice(0, 4).map((g) => (
                   <li
                     key={g.id}
                     className="rounded-2xl border border-stone-200 bg-stone-50 p-3"
                   >
-                    <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold uppercase text-amber-900">
-                      Demo Request — Not Sent
+                    <span className="rounded-full bg-stone-200/70 px-2 py-0.5 text-[10px] font-semibold uppercase text-stone-700">
+                      Personal Contact
                     </span>
-                    <p className="mt-1 font-bold text-stone-900">{g.guideName}</p>
+                    <p className="mt-1 font-bold text-stone-900">{g.name}</p>
                     <p className="text-[11px] text-stone-600">
-                      {g.destination} · {formatLocalDate(g.preferredDate)}
+                      {g.destination}
+                      {g.contactInfo ? ` · ${g.contactInfo}` : ""}
                     </p>
                   </li>
                 ))}

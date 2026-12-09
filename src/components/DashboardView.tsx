@@ -321,12 +321,12 @@ export function DashboardView() {
             className="flex items-center justify-between rounded-2xl border border-stone-200 bg-white p-4 shadow-sm transition hover:border-teal-300 hover:bg-teal-50/20"
           >
             <div className="flex items-center gap-3">
-              <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-amber-50 text-amber-800">
+              <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-teal-50 text-teal-700">
                 <UserCheck className="h-4 w-4" />
               </span>
               <div>
-                <p className="text-sm font-bold text-stone-900">Local Guides (Demo)</p>
-                <p className="text-xs text-stone-500">Unverified sample profiles</p>
+                <p className="text-sm font-bold text-stone-900">Guide Contacts</p>
+                <p className="text-xs text-stone-500">Personal notes &amp; NIDHI+ links</p>
               </div>
             </div>
             <ArrowRight className="h-4 w-4 text-stone-400" />
@@ -337,12 +337,12 @@ export function DashboardView() {
             className="flex items-center justify-between rounded-2xl border border-stone-200 bg-white p-4 shadow-sm transition hover:border-teal-300 hover:bg-teal-50/20"
           >
             <div className="flex items-center gap-3">
-              <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-amber-50 text-amber-800">
+              <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-teal-50 text-teal-700">
                 <Ticket className="h-4 w-4" />
               </span>
               <div>
-                <p className="text-sm font-bold text-stone-900">Tickets (Demo)</p>
-                <p className="text-xs text-stone-500">Bus, train &amp; flight simulation</p>
+                <p className="text-sm font-bold text-stone-900">Travel Bookings</p>
+                <p className="text-xs text-stone-500">Booking notes &amp; IRCTC links</p>
               </div>
             </div>
             <ArrowRight className="h-4 w-4 text-stone-400" />

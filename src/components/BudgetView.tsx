@@ -1,42 +1,46 @@
 "use client";
 
 import Link from "next/link";
-import { useMemo, useState, useSyncExternalStore } from "react";
+import { useMemo, useState } from "react";
 import {
   AlertTriangle,
   ArrowRight,
   Info,
+  Pencil,
   Plus,
   Trash2,
   Users,
   Wallet,
 } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
+import { StorageScopeBadge } from "@/components/StorageScopeBadge";
 import { useYatraMate } from "@/components/YatraMateProvider";
 import { CATEGORY_META } from "@/data/mockData";
 import { formatInr } from "@/lib/date";
-import {
-  getServerExpensesSnapshot,
-  loadCustomExpenses,
-  persistCustomExpenses,
-  subscribeToStorage,
-} from "@/lib/storage";
 import { calculatePlannedActivitiesCost } from "@/lib/trips";
 import type { CustomExpense, PlaceCategory } from "@/types/travel";
 
 export function BudgetView() {
-  const { trips, syncMode, authLoading, cloudLoading } = useYatraMate();
-  const customExpenses = useSyncExternalStore(
-    subscribeToStorage,
-    loadCustomExpenses,
-    getServerExpensesSnapshot
-  );
+  const {
+    trips,
+    customExpenses,
+    extraStorageScope,
+    extraCloudTablesNotice,
+    pendingExtraImports,
+    saveExpense,
+    removeExpense,
+    syncMode,
+    authLoading,
+    cloudLoading,
+  } = useYatraMate();
 
   const [selectedTripId, setSelectedTripId] = useState("");
+  const [editingExpenseId, setEditingExpenseId] = useState<string | null>(null);
   const [title, setTitle] = useState("");
   const [category, setCategory] = useState<PlaceCategory>("food");
   const [amount, setAmount] = useState("");
   const [note, setNote] = useState("");
+  const [saving, setSaving] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
 
   const isLoadingCloud = syncMode === "cloud" && (authLoading || cloudLoading);
@@ -95,7 +99,7 @@ export function BudgetView() {
     return totals;
   }, [activeTrip, tripExpenses]);
 
-  const handleAddExpense = (e: React.FormEvent) => {
+  const handleAddExpense = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!activeTrip) return;
 
@@ -110,26 +114,49 @@ export function BudgetView() {
       return;
     }
 
-    const nextExpense: CustomExpense = {
-      id: `exp-${Date.now()}`,
+    setSaving(true);
+    const res = await saveExpense({
+      id: editingExpenseId ?? undefined,
       tripId: activeTrip.id,
       title: trimmedTitle,
       category,
-      amountInr: Math.round(parsedAmount),
-      note: note.trim(),
-      createdAt: new Date().toISOString(),
-    };
+      amountInr: parsedAmount,
+      note,
+    });
+    setSaving(false);
 
-    persistCustomExpenses([nextExpense, ...customExpenses]);
+    setFeedback(res.message);
+    if (res.ok) {
+      setEditingExpenseId(null);
+      setTitle("");
+      setAmount("");
+      setNote("");
+    }
+  };
+
+  const handleStartEdit = (exp: CustomExpense) => {
+    setEditingExpenseId(exp.id);
+    setTitle(exp.title);
+    setCategory(exp.category);
+    setAmount(String(exp.amountInr));
+    setNote(exp.note);
+    setFeedback(`Editing "${exp.title}". Save changes below.`);
+  };
+
+  const handleCancelEdit = () => {
+    setEditingExpenseId(null);
     setTitle("");
     setAmount("");
     setNote("");
-    setFeedback(`Added "${trimmedTitle}" (${formatInr(nextExpense.amountInr)}) locally.`);
+    setFeedback(null);
   };
 
-  const handleDeleteExpense = (expenseId: string) => {
-    persistCustomExpenses(customExpenses.filter((e) => e.id !== expenseId));
-    setFeedback("Removed local expense.");
+  const handleDeleteExpense = async (expenseId: string) => {
+    const res = await removeExpense(expenseId);
+    if (editingExpenseId === expenseId) {
+      handleCancelEdit();
+    }
+    setFeedback(res.message);
   };
 
   return (
@@ -340,15 +367,45 @@ export function BudgetView() {
               </div>
 
               <div className="space-y-4 rounded-3xl border border-stone-200 bg-white p-5 shadow-sm sm:p-6 lg:col-span-7">
-                <div>
-                  <h2 className="text-base font-bold text-stone-900 sm:text-lg">
-                    Extra Trip Expenses (Local Tracker)
-                  </h2>
-                  <p className="mt-0.5 text-xs text-stone-500">
-                    Log buffer expenses such as trains, SIM cards, or tips. Stored
-                    locally in this browser.
-                  </p>
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div>
+                    <h2 className="text-base font-bold text-stone-900 sm:text-lg">
+                      Extra Trip Expenses
+                    </h2>
+                    <p className="mt-0.5 text-xs text-stone-500">
+                      {extraStorageScope === "cloud"
+                        ? "Log buffer expenses such as trains, SIM cards, or tips. Synced privately to your signed-in account."
+                        : "Log buffer expenses such as trains, SIM cards, or tips. Stored only in this browser."}
+                    </p>
+                  </div>
+                  <StorageScopeBadge scope={extraStorageScope} />
                 </div>
+
+                {syncMode === "cloud" && extraCloudTablesNotice && (
+                  <p className="rounded-2xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-950">
+                    {extraCloudTablesNotice}
+                  </p>
+                )}
+
+                {syncMode === "cloud" &&
+                  extraStorageScope === "cloud" &&
+                  pendingExtraImports.expenses.length > 0 && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-amber-200 bg-amber-50/80 px-3.5 py-2.5 text-xs text-amber-950">
+                      <span>
+                        {pendingExtraImports.expenses.length} local browser{" "}
+                        {pendingExtraImports.expenses.length === 1
+                          ? "expense is"
+                          : "expenses are"}{" "}
+                        waiting in this browser and will not upload automatically.
+                      </span>
+                      <Link
+                        href="/profile"
+                        className="font-bold text-teal-800 underline hover:text-teal-900"
+                      >
+                        Review &amp; Import in Profile
+                      </Link>
+                    </div>
+                  )}
 
                 {feedback && (
                   <div
@@ -361,7 +418,7 @@ export function BudgetView() {
                 )}
 
                 <form
-                  onSubmit={handleAddExpense}
+                  onSubmit={(e) => void handleAddExpense(e)}
                   className="grid gap-2.5 rounded-2xl border border-stone-200 bg-stone-50 p-4 sm:grid-cols-12"
                 >
                   <input
@@ -401,13 +458,29 @@ export function BudgetView() {
                     placeholder="Optional note"
                     className="rounded-xl border border-stone-300 bg-white px-3 py-2 text-xs text-stone-900 sm:col-span-8"
                   />
-                  <button
-                    type="submit"
-                    className="inline-flex min-h-9 items-center justify-center gap-1.5 rounded-xl bg-teal-700 px-3 py-2 text-xs font-semibold text-white hover:bg-teal-800 sm:col-span-4"
-                  >
-                    <Plus className="h-3.5 w-3.5" />
-                    Add Expense
-                  </button>
+                  <div className="flex gap-2 sm:col-span-4">
+                    <button
+                      type="submit"
+                      disabled={saving}
+                      className="inline-flex min-h-9 flex-1 items-center justify-center gap-1.5 rounded-xl bg-teal-700 px-3 py-2 text-xs font-semibold text-white hover:bg-teal-800 disabled:opacity-60"
+                    >
+                      <Plus className="h-3.5 w-3.5" />
+                      {saving
+                        ? "Saving..."
+                        : editingExpenseId
+                        ? "Save Edit"
+                        : "Add Expense"}
+                    </button>
+                    {editingExpenseId && (
+                      <button
+                        type="button"
+                        onClick={handleCancelEdit}
+                        className="inline-flex min-h-9 items-center justify-center rounded-xl border border-stone-300 bg-white px-3 py-2 text-xs font-semibold text-stone-700 hover:bg-stone-50"
+                      >
+                        Cancel
+                      </button>
+                    )}
+                  </div>
                 </form>
 
                 {tripExpenses.length === 0 ? (
@@ -440,13 +513,21 @@ export function BudgetView() {
                             </p>
                           )}
                         </div>
-                        <div className="flex shrink-0 items-center gap-2">
-                          <span className="font-bold text-stone-900">
+                        <div className="flex shrink-0 items-center gap-1.5">
+                          <span className="mr-1 font-bold text-stone-900">
                             {formatInr(exp.amountInr)}
                           </span>
                           <button
                             type="button"
-                            onClick={() => handleDeleteExpense(exp.id)}
+                            onClick={() => handleStartEdit(exp)}
+                            aria-label={`Edit ${exp.title}`}
+                            className="rounded-lg p-1.5 text-stone-600 hover:bg-stone-100"
+                          >
+                            <Pencil className="h-3.5 w-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void handleDeleteExpense(exp.id)}
                             aria-label={`Delete ${exp.title}`}
                             className="rounded-lg p-1.5 text-rose-700 hover:bg-rose-50"
                           >

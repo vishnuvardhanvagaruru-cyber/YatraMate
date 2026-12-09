@@ -265,49 +265,43 @@ interface OverpassElement {
   tags?: Record<string, string>;
 }
 
+function buildOverpassBbox(lat: number, lng: number, halfSpanDeg = 0.016): string {
+  const south = Math.max(-90, lat - halfSpanDeg).toFixed(4);
+  const north = Math.min(90, lat + halfSpanDeg).toFixed(4);
+  const west = Math.max(-180, lng - halfSpanDeg).toFixed(4);
+  const east = Math.min(180, lng + halfSpanDeg).toFixed(4);
+  return `${south},${west},${north},${east}`;
+}
+
 function buildOverpassFilter(
   category: PlaceCategory | "all",
   lat: number,
   lng: number
 ): string {
-  const radius = 6000;
-  const around = `(around:${radius},${lat},${lng})`;
+  const bbox = buildOverpassBbox(lat, lng);
 
   switch (category) {
     case "attraction":
-      return `
-        nwr["tourism"~"^(attraction|museum|viewpoint|gallery|monument)$"]["name"]${around};
-        nwr["historic"~"^(fort|palace|monument|ruins|castle)$"]["name"]${around};
-      `;
+      return `node(${bbox})["tourism"="attraction"];`;
     case "food":
-      return `
-        nwr["amenity"~"^(restaurant|cafe|fast_food|food_court)$"]["name"]${around};
-      `;
+      return `node(${bbox})["amenity"="restaurant"];`;
     case "hotel":
-      return `
-        nwr["tourism"~"^(hotel|guest_house|hostel|motel)$"]["name"]${around};
-      `;
+      return `node(${bbox})["tourism"="hotel"];`;
     case "temple":
-      return `
-        nwr["amenity"="place_of_worship"]["name"]${around};
-      `;
+      return `node(${bbox})["amenity"="place_of_worship"];`;
     case "transport":
       return `
-        nwr["railway"="station"]["name"]${around};
-        nwr["amenity"~"^(bus_station|ferry_terminal)$"]["name"]${around};
-        nwr["aeroway"="aerodrome"]["name"]${around};
+        node(${bbox})["railway"="station"];
+        node(${bbox})["amenity"="bus_station"];
       `;
     case "shopping":
-      return `
-        nwr["shop"~"^(mall|department_store|clothes|craft|gift)$"]["name"]${around};
-        nwr["amenity"="marketplace"]["name"]${around};
-      `;
+      return `node(${bbox})["shop"="mall"];node(${bbox})["amenity"="marketplace"];`;
     case "all":
     default:
       return `
-        nwr["tourism"~"^(attraction|museum|hotel|guest_house|viewpoint)$"]["name"]${around};
-        nwr["amenity"~"^(restaurant|cafe|place_of_worship|bus_station|marketplace)$"]["name"]${around};
-        nwr["railway"="station"]["name"]${around};
+        node(${bbox})["tourism"="attraction"];
+        node(${bbox})["amenity"="restaurant"];
+        node(${bbox})["amenity"="place_of_worship"];
       `;
   }
 }
@@ -353,14 +347,24 @@ function buildAddress(tags: Record<string, string>, fallbackCity: string): strin
 export async function searchPlacesWithOsm(
   city: string,
   category: PlaceCategory | "all"
-): Promise<{ cityDisplayName: string; places: Place[] }> {
+): Promise<{
+  cityDisplayName: string;
+  places: Place[];
+  cached: boolean;
+  retrievedAt: string;
+}> {
   const normalizedCity = city.trim().toLowerCase();
   const cacheKey = `places:${normalizedCity}:${category}`;
-  const cached = getCached<{ cityDisplayName: string; places: Place[] }>(
-    cacheKey
-  );
+  const cached = getCached<{
+    cityDisplayName: string;
+    places: Place[];
+    retrievedAt: string;
+  }>(cacheKey);
   if (cached) {
-    return cached;
+    return {
+      ...cached,
+      cached: true,
+    };
   }
 
   const geo = await geocodeQueryWithOsm(city);
@@ -369,65 +373,105 @@ export async function searchPlacesWithOsm(
   }
 
   const filterBlock = buildOverpassFilter(category, geo.lat, geo.lng);
-  const limit = category === "all" ? 24 : 18;
-  const overpassQuery = `[out:json][timeout:10];(${filterBlock});out center ${limit};`;
+  const maxRaw = category === "all" ? 30 : 24;
+  const maxPlaces = category === "all" ? 24 : 18;
+  const overpassQuery = `[out:json][timeout:18];(${filterBlock});out ${maxRaw};`;
 
-  let res: Response;
-  try {
-    res = await fetch("https://overpass-api.de/api/interpreter", {
-      method: "POST",
-      headers: {
-        "User-Agent": OSM_USER_AGENT,
-        "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8",
-        Accept: "application/json",
-      },
-      body: `data=${encodeURIComponent(overpassQuery)}`,
-      signal: AbortSignal.timeout(11000),
-      cache: "no-store",
-    });
-  } catch (err) {
-    if (isTimeoutError(err)) {
-      throw new OsmServiceError(
-        "timeout",
-        504,
-        "OpenStreetMap Overpass timed out before returning nearby places."
-      );
+  const overpassEndpoints = [
+    { url: "https://overpass-api.de/api/interpreter", timeoutMs: 8500 },
+    { url: "https://maps.mail.ru/osm/tools/overpass/api/interpreter", timeoutMs: 22000 },
+  ];
+
+  let payload: { elements?: OverpassElement[]; remark?: string } | null = null;
+  let lastError: OsmServiceError | null = null;
+
+  for (const endpoint of overpassEndpoints) {
+    try {
+      const candidate = await fetch(endpoint.url, {
+        method: "POST",
+        headers: {
+          "User-Agent": OSM_USER_AGENT,
+          "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8",
+          Accept: "application/json",
+        },
+        body: `data=${encodeURIComponent(overpassQuery)}`,
+        signal: AbortSignal.timeout(endpoint.timeoutMs),
+        cache: "no-store",
+      });
+
+      if (!candidate.ok) {
+        if (candidate.status === 429) {
+          lastError = new OsmServiceError(
+            "rate_limit",
+            429,
+            "OpenStreetMap Overpass rate limit reached. Please try again in a moment.",
+            429
+          );
+        } else {
+          lastError = new OsmServiceError(
+            "http",
+            candidate.status === 504 ? 504 : 502,
+            `Public OpenStreetMap Overpass server is busy or returned HTTP ${candidate.status}.`,
+            candidate.status
+          );
+        }
+        continue;
+      }
+
+      let candidatePayload: { elements?: OverpassElement[]; remark?: string };
+      try {
+        candidatePayload = (await candidate.json()) as {
+          elements?: OverpassElement[];
+          remark?: string;
+        };
+      } catch {
+        lastError = new OsmServiceError(
+          "parse",
+          502,
+          "Failed to parse JSON response from OpenStreetMap Overpass."
+        );
+        continue;
+      }
+
+      if (!candidatePayload || !Array.isArray(candidatePayload.elements)) {
+        lastError = new OsmServiceError(
+          "parse",
+          502,
+          "Unexpected response format from OpenStreetMap Overpass."
+        );
+        continue;
+      }
+
+      payload = candidatePayload;
+      break;
+    } catch (err) {
+      if (isTimeoutError(err)) {
+        lastError = new OsmServiceError(
+          "timeout",
+          504,
+          "Public OpenStreetMap Overpass servers timed out before returning nearby places."
+        );
+      } else {
+        lastError = new OsmServiceError(
+          "network",
+          503,
+          "Could not reach OpenStreetMap Overpass."
+        );
+      }
     }
-    throw new OsmServiceError(
-      "network",
-      503,
-      "Could not reach OpenStreetMap Overpass."
-    );
   }
 
-  if (!res.ok) {
-    if (res.status === 429) {
-      throw new OsmServiceError(
-        "rate_limit",
-        429,
-        "OpenStreetMap Overpass rate limit reached. Please try again in a moment.",
-        429
-      );
-    }
-    throw new OsmServiceError(
-      "http",
-      502,
-      `OpenStreetMap Overpass returned HTTP ${res.status}.`,
-      res.status
+  if (!payload) {
+    throw (
+      lastError ??
+      new OsmServiceError(
+        "network",
+        503,
+        "Could not reach OpenStreetMap Overpass."
+      )
     );
   }
-
-  let payload: { elements?: OverpassElement[] };
-  try {
-    payload = (await res.json()) as { elements?: OverpassElement[] };
-  } catch {
-    throw new OsmServiceError(
-      "parse",
-      502,
-      "Failed to parse JSON response from OpenStreetMap Overpass."
-    );
-  }
-  const elements = Array.isArray(payload.elements) ? payload.elements : [];
+  const elements = payload.elements ?? [];
 
   const seenNames = new Set<string>();
   const places: Place[] = [];
@@ -461,7 +505,7 @@ export async function searchPlacesWithOsm(
       description:
         detailBits.length > 0
           ? `${detailBits.join(" · ")} (OpenStreetMap)`
-          : "Live place from OpenStreetMap — verify hours and entry details locally.",
+          : "Live place from OpenStreetMap — verify hours and details locally.",
       estimatedCostInr: 0,
       priceNote: "Check locally (OSM)",
       bestSeason: "Check locally",
@@ -469,13 +513,31 @@ export async function searchPlacesWithOsm(
       durationLabel: "Flexible",
       coordinates: { lat, lng },
       source: "osm",
+      osmMeta: {
+        cuisine: tags.cuisine?.trim() || undefined,
+        openingHours: tags.opening_hours?.trim() || undefined,
+        religion: tags.religion?.trim() || undefined,
+        dietVegetarian:
+          tags["diet:vegetarian"]?.trim() ||
+          tags["diet:vegan"]?.trim() ||
+          undefined,
+        amenity: tags.amenity?.trim() || undefined,
+      },
     });
+    if (places.length >= maxPlaces) {
+      break;
+    }
   }
 
+  const retrievedAt = new Date().toISOString();
   const output = {
     cityDisplayName: geo.displayName,
     places,
+    retrievedAt,
   };
   setCached(cacheKey, output);
-  return output;
+  return {
+    ...output,
+    cached: false,
+  };
 }

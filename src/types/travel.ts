@@ -11,6 +11,14 @@ export interface Coordinates {
   lng: number;
 }
 
+export interface OsmPlaceMeta {
+  cuisine?: string;
+  openingHours?: string;
+  religion?: string;
+  dietVegetarian?: string;
+  amenity?: string;
+}
+
 export interface Place {
   id: string;
   name: string;
@@ -24,6 +32,7 @@ export interface Place {
   coordinates?: Coordinates;
   source?: "sample" | "osm";
   priceNote?: string;
+  osmMeta?: OsmPlaceMeta;
 }
 
 export interface ItineraryActivity {

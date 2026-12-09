@@ -55,6 +55,10 @@ export function ExploreOsmSearch({
   const [loading, setLoading] = useState(false);
   const [cityDisplayName, setCityDisplayName] = useState<string | null>(null);
   const [results, setResults] = useState<Place[] | null>(null);
+  const [retrievalMeta, setRetrievalMeta] = useState<{
+    cached: boolean;
+    retrievedAt: string;
+  } | null>(null);
   const [errorNote, setErrorNote] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
 
@@ -86,6 +90,8 @@ export function ExploreOsmSearch({
             ok: true;
             cityDisplayName: string;
             places: Place[];
+            cached?: boolean;
+            retrievedAt?: string;
           }
         | {
             ok: false;
@@ -96,6 +102,7 @@ export function ExploreOsmSearch({
       if (!res.ok || !data.ok) {
         setResults(null);
         setCityDisplayName(null);
+        setRetrievalMeta(null);
         setErrorNote(
           !data.ok && data.message
             ? `${data.message} Browse the local sample catalog below.`
@@ -106,6 +113,14 @@ export function ExploreOsmSearch({
 
       setCityDisplayName(data.cityDisplayName);
       setResults(data.places);
+      setRetrievalMeta(
+        data.retrievedAt
+          ? {
+              cached: Boolean(data.cached),
+              retrievedAt: data.retrievedAt,
+            }
+          : null
+      );
       if (data.places.length === 0) {
         setErrorNote(
           `No mapped OpenStreetMap results returned for ${data.cityDisplayName} in this category. Try "All Categories" or browse the sample catalog below.`
@@ -114,6 +129,7 @@ export function ExploreOsmSearch({
     } catch {
       setResults(null);
       setCityDisplayName(null);
+      setRetrievalMeta(null);
       setErrorNote(
         "Could not reach the OpenStreetMap search endpoint. Browse the local sample catalog below."
       );
@@ -290,15 +306,30 @@ export function ExploreOsmSearch({
       {results && results.length > 0 && (
         <div className="space-y-3 border-t border-stone-100 pt-4">
           <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-stone-600">
-            <p className="font-semibold text-stone-800">
-              Showing {results.length} live OpenStreetMap places near{" "}
-              {cityDisplayName}
-            </p>
+            <div className="flex flex-wrap items-center gap-2">
+              <p className="font-semibold text-stone-800">
+                Showing {results.length} live OpenStreetMap places near{" "}
+                {cityDisplayName}
+              </p>
+              {retrievalMeta && (
+                <span className="rounded-full bg-stone-100 px-2.5 py-0.5 text-[11px] font-medium text-stone-700">
+                  {retrievalMeta.cached ? "Cached result" : "Live result"} ·
+                  retrieved{" "}
+                  {new Intl.DateTimeFormat("en-IN", {
+                    day: "numeric",
+                    month: "short",
+                    hour: "2-digit",
+                    minute: "2-digit",
+                  }).format(new Date(retrievalMeta.retrievedAt))}
+                </span>
+              )}
+            </div>
             <button
               type="button"
               onClick={() => {
                 setResults(null);
                 setCityDisplayName(null);
+                setRetrievalMeta(null);
                 setErrorNote(null);
               }}
               className="font-semibold text-teal-700 hover:text-teal-800"

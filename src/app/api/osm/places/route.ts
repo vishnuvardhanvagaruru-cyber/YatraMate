@@ -37,6 +37,8 @@ export async function GET(request: Request) {
       ok: true,
       cityDisplayName: data.cityDisplayName,
       places: data.places,
+      cached: data.cached,
+      retrievedAt: data.retrievedAt,
       attribution: "© OpenStreetMap contributors",
     });
   } catch (err) {

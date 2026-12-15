@@ -1,0 +1,13 @@
+warning: in the working copy of '.env.example', LF will be replaced by CRLF the next time Git touches it
+[1mdiff --git a/.env.example b/.env.example[m
+[1mindex fc07c01..57251de 100644[m
+[1m--- a/.env.example[m
+[1m+++ b/.env.example[m
+[36m@@ -7,3 +7,7 @@[m [mNEXT_PUBLIC_SUPABASE_URL=[m
+ NEXT_PUBLIC_SUPABASE_ANON_KEY=[m
+ # Optional alias supported by the app instead of NEXT_PUBLIC_SUPABASE_ANON_KEY:[m
+ # NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=[m
+[32m+[m
+[32m+[m[32m# Server-only WeatherAPI key for /api/weather (free plan: 3-day forecast).[m
+[32m+[m[32m# Never prefix with NEXT_PUBLIC_ or commit .env.local.[m
+[32m+[m[32mWEATHERAPI_API_KEY=8d898926a4e34a14bac152753261412[m

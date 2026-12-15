@@ -4,6 +4,9 @@ const OSM_USER_AGENT = "YatraMate-v2/0.1 (local-travel-planner)";
 const CACHE_TTL_MS = 30 * 60 * 1000;
 const MAX_CACHE_ENTRIES = 200;
 const NOMINATIM_MIN_INTERVAL_MS = 1100;
+// Geoapify Free plan allows 3,000 credits/day; keep a conservative daily safety cap.
+const GEOAPIFY_DAILY_SAFE_CAP = 2900;
+const GEOAPIFY_RESULT_LIMIT = 20;
 
 interface CacheEntry<T> {
   expiresAt: number;
@@ -11,12 +14,15 @@ interface CacheEntry<T> {
 }
 
 export type OsmErrorKind =
+  | "missing_key"
+  | "quota_exceeded"
   | "rate_limit"
   | "timeout"
   | "http"
   | "network"
   | "parse"
-  | "invalid_result";
+  | "invalid_result"
+  | "no_results";
 
 export class OsmServiceError extends Error {
   readonly kind: OsmErrorKind;
@@ -41,11 +47,29 @@ export interface GeocodeResult {
   displayName: string;
   lat: number;
   lng: number;
+  provider?: "nominatim" | "photon";
 }
 
 const cache = new Map<string, CacheEntry<unknown>>();
 let lastNominatimCallAt = 0;
 let nominatimQueue: Promise<void> = Promise.resolve();
+let lastPhotonCallAt = 0;
+let photonQueue: Promise<void> = Promise.resolve();
+let geoapifyCountDate = "";
+let geoapifyDailyRequests = 0;
+
+function checkAndIncrementGeoapifyDailyCounter(): boolean {
+  const todayUtc = new Date().toISOString().slice(0, 10);
+  if (geoapifyCountDate !== todayUtc) {
+    geoapifyCountDate = todayUtc;
+    geoapifyDailyRequests = 0;
+  }
+  if (geoapifyDailyRequests >= GEOAPIFY_DAILY_SAFE_CAP) {
+    return false;
+  }
+  geoapifyDailyRequests += 1;
+  return true;
+}
 
 function getCached<T>(key: string): T | null {
   const entry = cache.get(key);
@@ -70,23 +94,59 @@ function setCached<T>(key: string, value: T): void {
   });
 }
 
-async function scheduleNominatim<T>(fn: () => Promise<T>): Promise<T> {
-  const run = nominatimQueue.then(async () => {
+async function scheduleRateLimited<T>(
+  getLastAt: () => number,
+  setLastAt: (ts: number) => void,
+  getQueue: () => Promise<void>,
+  setQueue: (next: Promise<void>) => void,
+  fn: () => Promise<T>
+): Promise<T> {
+  const run = getQueue().then(async () => {
     const now = Date.now();
-    const waitMs = Math.max(0, NOMINATIM_MIN_INTERVAL_MS - (now - lastNominatimCallAt));
+    const waitMs = Math.max(0, NOMINATIM_MIN_INTERVAL_MS - (now - getLastAt()));
     if (waitMs > 0) {
       await new Promise((resolve) => setTimeout(resolve, waitMs));
     }
-    lastNominatimCallAt = Date.now();
+    setLastAt(Date.now());
     return fn();
   });
 
-  nominatimQueue = run.then(
-    () => undefined,
-    () => undefined
+  setQueue(
+    run.then(
+      () => undefined,
+      () => undefined
+    )
   );
 
   return run;
+}
+
+function scheduleNominatim<T>(fn: () => Promise<T>): Promise<T> {
+  return scheduleRateLimited(
+    () => lastNominatimCallAt,
+    (ts) => {
+      lastNominatimCallAt = ts;
+    },
+    () => nominatimQueue,
+    (q) => {
+      nominatimQueue = q;
+    },
+    fn
+  );
+}
+
+function schedulePhoton<T>(fn: () => Promise<T>): Promise<T> {
+  return scheduleRateLimited(
+    () => lastPhotonCallAt,
+    (ts) => {
+      lastPhotonCallAt = ts;
+    },
+    () => photonQueue,
+    (q) => {
+      photonQueue = q;
+    },
+    fn
+  );
 }
 
 interface NominatimItem {
@@ -117,7 +177,7 @@ async function requestNominatimOnce(
           "User-Agent": OSM_USER_AGENT,
           Accept: "application/json",
         },
-        signal: AbortSignal.timeout(8000),
+        signal: AbortSignal.timeout(12000),
         cache: "no-store",
       });
     } catch (err) {
@@ -198,6 +258,132 @@ async function requestNominatimOnce(
       displayName: first.display_name ?? queryText,
       lat,
       lng,
+      provider: "nominatim",
+    };
+  });
+}
+
+interface PhotonFeatureCollection {
+  type?: string;
+  features?: Array<{
+    geometry?: {
+      coordinates?: unknown[];
+    };
+    properties?: {
+      name?: string;
+      street?: string;
+      locality?: string;
+      district?: string;
+      city?: string;
+      state?: string;
+      country?: string;
+    };
+  }>;
+}
+
+async function requestPhotonOnce(
+  queryText: string
+): Promise<GeocodeResult | null> {
+  return schedulePhoton(async () => {
+    const url = `https://photon.komoot.io/api/?limit=1&q=${encodeURIComponent(
+      queryText
+    )}`;
+
+    let res: Response;
+    try {
+      res = await fetch(url, {
+        headers: {
+          "User-Agent": OSM_USER_AGENT,
+          Accept: "application/json",
+        },
+        signal: AbortSignal.timeout(8000),
+        cache: "no-store",
+      });
+    } catch (err) {
+      if (isTimeoutError(err)) {
+        throw new OsmServiceError(
+          "timeout",
+          504,
+          "Fallback Photon geocoder timed out before returning a response."
+        );
+      }
+      throw new OsmServiceError(
+        "network",
+        503,
+        "Could not reach fallback Photon geocoder."
+      );
+    }
+
+    if (!res.ok) {
+      if (res.status === 429) {
+        throw new OsmServiceError(
+          "rate_limit",
+          429,
+          "Fallback Photon geocoder rate limit reached.",
+          429
+        );
+      }
+      throw new OsmServiceError(
+        "http",
+        502,
+        `Fallback Photon geocoder returned HTTP ${res.status}.`,
+        res.status
+      );
+    }
+
+    let data: PhotonFeatureCollection;
+    try {
+      data = (await res.json()) as PhotonFeatureCollection;
+    } catch {
+      throw new OsmServiceError(
+        "parse",
+        502,
+        "Failed to parse JSON response from fallback Photon geocoder."
+      );
+    }
+
+    if (!data || !Array.isArray(data.features)) {
+      throw new OsmServiceError(
+        "parse",
+        502,
+        "Unexpected response format from fallback Photon geocoder."
+      );
+    }
+
+    if (data.features.length === 0) {
+      return null;
+    }
+
+    const first = data.features[0];
+    const coords = first?.geometry?.coordinates;
+    const lng = Array.isArray(coords) ? Number(coords[0]) : Number.NaN;
+    const lat = Array.isArray(coords) ? Number(coords[1]) : Number.NaN;
+    if (!Number.isFinite(lat) || !Number.isFinite(lng)) {
+      throw new OsmServiceError(
+        "invalid_result",
+        502,
+        "Fallback Photon geocoder returned invalid coordinates."
+      );
+    }
+
+    const props = first.properties ?? {};
+    const parts = Array.from(
+      new Set(
+        [
+          props.name,
+          props.street,
+          props.locality || props.district || props.city,
+          props.state,
+          props.country,
+        ].filter((v): v is string => Boolean(v && v.trim()))
+      )
+    );
+
+    return {
+      displayName: parts.length > 0 ? parts.join(", ") : queryText,
+      lat,
+      lng,
+      provider: "photon",
     };
   });
 }
@@ -228,7 +414,22 @@ export async function geocodeQueryWithOsm(
     return cached;
   }
 
-  const primary = await requestNominatimOnce(trimmed);
+  let nominatimError: OsmServiceError | null = null;
+  let primary: GeocodeResult | null = null;
+
+  try {
+    primary = await requestNominatimOnce(trimmed);
+  } catch (err) {
+    nominatimError =
+      err instanceof OsmServiceError
+        ? err
+        : new OsmServiceError(
+            "network",
+            503,
+            "OpenStreetMap Nominatim failed before returning a response."
+          );
+  }
+
   if (primary) {
     setCached(cacheKey, primary);
     return primary;
@@ -236,110 +437,161 @@ export async function geocodeQueryWithOsm(
 
   // Only when Nominatim cleanly returned [] (no match), check sh->s Romanization
   // on the place name (e.g. Dashashwamedh -> Dasaswamedh in OSM India).
-  const altQuery = buildTransliterationFallback(trimmed);
-  if (altQuery) {
-    const altCacheKey = `geo:${altQuery.toLowerCase()}`;
-    const altCached = getCached<GeocodeResult | null>(altCacheKey);
-    if (altCached !== null) {
-      setCached(cacheKey, altCached);
-      return altCached;
+  if (!nominatimError) {
+    const altQuery = buildTransliterationFallback(trimmed);
+    if (altQuery) {
+      const altCacheKey = `geo:${altQuery.toLowerCase()}`;
+      const altCached = getCached<GeocodeResult | null>(altCacheKey);
+      if (altCached !== null) {
+        setCached(cacheKey, altCached);
+        return altCached;
+      }
+
+      try {
+        const altResult = await requestNominatimOnce(altQuery);
+        if (altResult) {
+          setCached(altCacheKey, altResult);
+          setCached(cacheKey, altResult);
+          return altResult;
+        }
+      } catch (err) {
+        nominatimError =
+          err instanceof OsmServiceError
+            ? err
+            : new OsmServiceError(
+                "network",
+                503,
+                "OpenStreetMap Nominatim failed on transliteration retry."
+              );
+      }
     }
 
-    const altResult = await requestNominatimOnce(altQuery);
-    if (altResult) {
-      setCached(altCacheKey, altResult);
-      setCached(cacheKey, altResult);
-      return altResult;
-    }
+    return null;
   }
 
-  return null;
+  // Sequential fallback to Komoot Photon (OSM-backed) ONLY when Nominatim erred
+  // (timeout, rate limit, HTTP, or network failure). Never run in parallel.
+  try {
+    const photonResult = await requestPhotonOnce(trimmed);
+    if (photonResult) {
+      setCached(cacheKey, photonResult);
+      return photonResult;
+    }
+    return null;
+  } catch {
+    throw nominatimError;
+  }
 }
 
-interface OverpassElement {
-  type: "node" | "way" | "relation";
-  id: number;
-  lat?: number;
-  lon?: number;
-  center?: { lat: number; lon: number };
-  tags?: Record<string, string>;
+interface GeoapifyRawOsmTags {
+  amenity?: string;
+  cuisine?: string;
+  opening_hours?: string;
+  religion?: string;
+  "diet:vegetarian"?: string;
+  "diet:vegan"?: string;
 }
 
-function buildOverpassBbox(lat: number, lng: number, halfSpanDeg = 0.016): string {
-  const south = Math.max(-90, lat - halfSpanDeg).toFixed(4);
-  const north = Math.min(90, lat + halfSpanDeg).toFixed(4);
-  const west = Math.max(-180, lng - halfSpanDeg).toFixed(4);
-  const east = Math.min(180, lng + halfSpanDeg).toFixed(4);
-  return `${south},${west},${north},${east}`;
+interface GeoapifyFeature {
+  geometry?: {
+    coordinates?: unknown[];
+  };
+  properties?: {
+    place_id?: string;
+    name?: string;
+    formatted?: string;
+    address_line1?: string;
+    address_line2?: string;
+    housenumber?: string;
+    street?: string;
+    suburb?: string;
+    city?: string;
+    lat?: number;
+    lon?: number;
+    categories?: string[];
+    opening_hours?: string;
+    catering?: {
+      cuisine?: string;
+      diet?: {
+        vegetarian?: boolean;
+        vegan?: boolean;
+      };
+    };
+    datasource?: {
+      raw?: GeoapifyRawOsmTags;
+    };
+  };
 }
 
-function buildOverpassFilter(
-  category: PlaceCategory | "all",
-  lat: number,
-  lng: number
-): string {
-  const bbox = buildOverpassBbox(lat, lng);
+interface GeoapifyPlacesResponse {
+  type?: string;
+  features?: GeoapifyFeature[];
+}
 
+function getGeoapifyCategories(category: PlaceCategory | "all"): string {
   switch (category) {
     case "attraction":
-      return `node(${bbox})["tourism"="attraction"];`;
+      return "tourism.sights,tourism.attraction";
     case "food":
-      return `node(${bbox})["amenity"="restaurant"];`;
+      return "catering.restaurant,catering.cafe,catering.fast_food";
     case "hotel":
-      return `node(${bbox})["tourism"="hotel"];`;
+      return "accommodation.hotel,accommodation.guest_house,accommodation.hostel";
     case "temple":
-      return `node(${bbox})["amenity"="place_of_worship"];`;
+      return "religion.place_of_worship,tourism.sights.place_of_worship";
     case "transport":
-      return `
-        node(${bbox})["railway"="station"];
-        node(${bbox})["amenity"="bus_station"];
-      `;
+      return "public_transport";
     case "shopping":
-      return `node(${bbox})["shop"="mall"];node(${bbox})["amenity"="marketplace"];`;
+      return "commercial.shopping_mall,commercial.marketplace,commercial.department_store";
     case "all":
     default:
-      return `
-        node(${bbox})["tourism"="attraction"];
-        node(${bbox})["amenity"="restaurant"];
-        node(${bbox})["amenity"="place_of_worship"];
-      `;
+      return "tourism.sights,tourism.attraction,catering.restaurant,catering.cafe,accommodation.hotel,religion.place_of_worship";
   }
 }
 
-function inferCategory(tags: Record<string, string>): PlaceCategory {
-  if (tags.amenity === "place_of_worship") return "temple";
+function inferCategoryFromGeoapify(
+  categories: string[],
+  rawAmenity?: string
+): PlaceCategory {
+  const joined = categories.join(",");
   if (
-    tags.amenity &&
-    ["restaurant", "cafe", "fast_food", "food_court"].includes(tags.amenity)
+    joined.includes("place_of_worship") ||
+    rawAmenity === "place_of_worship"
   ) {
+    return "temple";
+  }
+  if (joined.includes("catering.")) {
     return "food";
   }
-  if (
-    tags.tourism &&
-    ["hotel", "guest_house", "hostel", "motel"].includes(tags.tourism)
-  ) {
+  if (joined.includes("accommodation.")) {
     return "hotel";
   }
-  if (
-    tags.railway === "station" ||
-    tags.aeroway === "aerodrome" ||
-    tags.amenity === "bus_station" ||
-    tags.amenity === "ferry_terminal"
-  ) {
+  if (joined.includes("public_transport") || joined.includes("railway")) {
     return "transport";
   }
-  if (tags.shop || tags.amenity === "marketplace") {
+  if (joined.includes("commercial.")) {
     return "shopping";
   }
   return "attraction";
 }
 
-function buildAddress(tags: Record<string, string>, fallbackCity: string): string {
+function buildGeoapifyAddress(
+  props: NonNullable<GeoapifyFeature["properties"]>,
+  fallbackCity: string
+): string {
+  if (props.formatted?.trim()) {
+    return props.formatted.trim();
+  }
+  const lines = [props.address_line1, props.address_line2]
+    .map((v) => v?.trim())
+    .filter(Boolean);
+  if (lines.length > 0) {
+    return lines.join(", ");
+  }
   const parts = [
-    tags["addr:housenumber"],
-    tags["addr:street"],
-    tags["addr:suburb"],
-    tags["addr:city"] ?? fallbackCity,
+    props.housenumber,
+    props.street,
+    props.suburb,
+    props.city ?? fallbackCity,
   ].filter(Boolean);
   return parts.length > 0 ? parts.join(", ") : fallbackCity;
 }
@@ -353,8 +605,17 @@ export async function searchPlacesWithOsm(
   cached: boolean;
   retrievedAt: string;
 }> {
+  const geoapifyKey = process.env.GEOAPIFY_API_KEY?.trim();
+  if (!geoapifyKey) {
+    throw new OsmServiceError(
+      "missing_key",
+      503,
+      "Live place search requires GEOAPIFY_API_KEY to be configured on the server."
+    );
+  }
+
   const normalizedCity = city.trim().toLowerCase();
-  const cacheKey = `places:${normalizedCity}:${category}`;
+  const cacheKey = `places:geoapify:${normalizedCity}:${category}`;
   const cached = getCached<{
     cityDisplayName: string;
     places: Place[];
@@ -369,162 +630,183 @@ export async function searchPlacesWithOsm(
 
   const geo = await geocodeQueryWithOsm(city);
   if (!geo) {
-    throw new Error(`Could not locate "${city.trim()}" via OpenStreetMap.`);
-  }
-
-  const filterBlock = buildOverpassFilter(category, geo.lat, geo.lng);
-  const maxRaw = category === "all" ? 30 : 24;
-  const maxPlaces = category === "all" ? 24 : 18;
-  const overpassQuery = `[out:json][timeout:18];(${filterBlock});out ${maxRaw};`;
-
-  const overpassEndpoints = [
-    { url: "https://overpass-api.de/api/interpreter", timeoutMs: 8500 },
-    { url: "https://maps.mail.ru/osm/tools/overpass/api/interpreter", timeoutMs: 22000 },
-  ];
-
-  let payload: { elements?: OverpassElement[]; remark?: string } | null = null;
-  let lastError: OsmServiceError | null = null;
-
-  for (const endpoint of overpassEndpoints) {
-    try {
-      const candidate = await fetch(endpoint.url, {
-        method: "POST",
-        headers: {
-          "User-Agent": OSM_USER_AGENT,
-          "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8",
-          Accept: "application/json",
-        },
-        body: `data=${encodeURIComponent(overpassQuery)}`,
-        signal: AbortSignal.timeout(endpoint.timeoutMs),
-        cache: "no-store",
-      });
-
-      if (!candidate.ok) {
-        if (candidate.status === 429) {
-          lastError = new OsmServiceError(
-            "rate_limit",
-            429,
-            "OpenStreetMap Overpass rate limit reached. Please try again in a moment.",
-            429
-          );
-        } else {
-          lastError = new OsmServiceError(
-            "http",
-            candidate.status === 504 ? 504 : 502,
-            `Public OpenStreetMap Overpass server is busy or returned HTTP ${candidate.status}.`,
-            candidate.status
-          );
-        }
-        continue;
-      }
-
-      let candidatePayload: { elements?: OverpassElement[]; remark?: string };
-      try {
-        candidatePayload = (await candidate.json()) as {
-          elements?: OverpassElement[];
-          remark?: string;
-        };
-      } catch {
-        lastError = new OsmServiceError(
-          "parse",
-          502,
-          "Failed to parse JSON response from OpenStreetMap Overpass."
-        );
-        continue;
-      }
-
-      if (!candidatePayload || !Array.isArray(candidatePayload.elements)) {
-        lastError = new OsmServiceError(
-          "parse",
-          502,
-          "Unexpected response format from OpenStreetMap Overpass."
-        );
-        continue;
-      }
-
-      payload = candidatePayload;
-      break;
-    } catch (err) {
-      if (isTimeoutError(err)) {
-        lastError = new OsmServiceError(
-          "timeout",
-          504,
-          "Public OpenStreetMap Overpass servers timed out before returning nearby places."
-        );
-      } else {
-        lastError = new OsmServiceError(
-          "network",
-          503,
-          "Could not reach OpenStreetMap Overpass."
-        );
-      }
-    }
-  }
-
-  if (!payload) {
-    throw (
-      lastError ??
-      new OsmServiceError(
-        "network",
-        503,
-        "Could not reach OpenStreetMap Overpass."
-      )
+    throw new OsmServiceError(
+      "no_results",
+      404,
+      `Could not locate "${city.trim()}" via OpenStreetMap geocoding.`
     );
   }
-  const elements = payload.elements ?? [];
+
+  if (!checkAndIncrementGeoapifyDailyCounter()) {
+    throw new OsmServiceError(
+      "quota_exceeded",
+      429,
+      "Daily Geoapify free-plan request safety cap reached. Try cached results or wait until tomorrow."
+    );
+  }
+
+  const categoriesParam = getGeoapifyCategories(category);
+  const filterParam = `circle:${geo.lng},${geo.lat},5000`;
+  const biasParam = `proximity:${geo.lng},${geo.lat}`;
+  // Never log endpointUrl or interpolate geoapifyKey into error messages.
+  const endpointUrl = `https://api.geoapify.com/v2/places?categories=${encodeURIComponent(
+    categoriesParam
+  )}&filter=${encodeURIComponent(filterParam)}&bias=${encodeURIComponent(
+    biasParam
+  )}&limit=${GEOAPIFY_RESULT_LIMIT}&apiKey=${encodeURIComponent(geoapifyKey)}`;
+
+  let res: Response;
+  try {
+    res = await fetch(endpointUrl, {
+      headers: {
+        Accept: "application/json",
+      },
+      signal: AbortSignal.timeout(10000),
+      cache: "no-store",
+    });
+  } catch (err) {
+    if (isTimeoutError(err)) {
+      throw new OsmServiceError(
+        "timeout",
+        504,
+        "Geoapify Places API timed out before returning results."
+      );
+    }
+    throw new OsmServiceError(
+      "network",
+      503,
+      "Could not reach Geoapify Places API. Check network connectivity and retry."
+    );
+  }
+
+  if (!res.ok) {
+    if (res.status === 429 || res.status === 402) {
+      throw new OsmServiceError(
+        "quota_exceeded",
+        429,
+        "Geoapify Places API free-plan rate or daily credit limit was reached. Please try again later.",
+        res.status
+      );
+    }
+    if (res.status === 401 || res.status === 403) {
+      throw new OsmServiceError(
+        "http",
+        502,
+        "Geoapify rejected the server API key configuration. Verify GEOAPIFY_API_KEY.",
+        res.status
+      );
+    }
+    throw new OsmServiceError(
+      "http",
+      res.status === 504 ? 504 : 502,
+      `Geoapify Places API returned HTTP ${res.status}.`,
+      res.status
+    );
+  }
+
+  let payload: GeoapifyPlacesResponse;
+  try {
+    payload = (await res.json()) as GeoapifyPlacesResponse;
+  } catch {
+    throw new OsmServiceError(
+      "parse",
+      502,
+      "Failed to parse JSON response from Geoapify Places API."
+    );
+  }
+
+  if (!payload || !Array.isArray(payload.features)) {
+    throw new OsmServiceError(
+      "parse",
+      502,
+      "Unexpected response format from Geoapify Places API."
+    );
+  }
 
   const seenNames = new Set<string>();
   const places: Place[] = [];
 
-  for (const el of elements) {
-    const tags = el.tags ?? {};
-    const name = tags.name?.trim();
+  for (const feature of payload.features) {
+    const props = feature.properties;
+    if (!props) continue;
+
+    const name = props.name?.trim();
     if (!name) continue;
 
     const dedupeKey = name.toLowerCase();
     if (seenNames.has(dedupeKey)) continue;
 
-    const lat = el.lat ?? el.center?.lat;
-    const lng = el.lon ?? el.center?.lon;
-    if (typeof lat !== "number" || typeof lng !== "number") continue;
+    const coords = feature.geometry?.coordinates;
+    const lng =
+      typeof props.lon === "number"
+        ? props.lon
+        : Array.isArray(coords)
+        ? Number(coords[0])
+        : Number.NaN;
+    const lat =
+      typeof props.lat === "number"
+        ? props.lat
+        : Array.isArray(coords)
+        ? Number(coords[1])
+        : Number.NaN;
+    if (!Number.isFinite(lat) || !Number.isFinite(lng)) continue;
 
     seenNames.add(dedupeKey);
+
+    const rawTags = props.datasource?.raw;
     const inferredCategory =
-      category === "all" ? inferCategory(tags) : category;
+      category === "all"
+        ? inferCategoryFromGeoapify(props.categories ?? [], rawTags?.amenity)
+        : category;
+
+    const cuisine =
+      props.catering?.cuisine?.trim() || rawTags?.cuisine?.trim() || undefined;
+    const openingHours =
+      props.opening_hours?.trim() || rawTags?.opening_hours?.trim() || undefined;
+    const religion = rawTags?.religion?.trim() || undefined;
+    const dietVegetarian =
+      rawTags?.["diet:vegetarian"]?.trim() ||
+      rawTags?.["diet:vegan"]?.trim() ||
+      (props.catering?.diet?.vegetarian
+        ? "yes"
+        : props.catering?.diet?.vegan
+        ? "vegan"
+        : undefined);
+
     const detailBits = [
-      tags.cuisine ? `Cuisine: ${tags.cuisine}` : null,
-      tags.opening_hours ? `Hours: ${tags.opening_hours}` : null,
-      tags.religion ? `Tradition: ${tags.religion}` : null,
+      cuisine ? `Cuisine: ${cuisine}` : null,
+      openingHours ? `Hours: ${openingHours}` : null,
+      religion ? `Tradition: ${religion}` : null,
     ].filter(Boolean);
 
     places.push({
-      id: `osm-${el.type}-${el.id}`,
+      id: props.place_id
+        ? `geoapify-${props.place_id}`
+        : `geoapify-${lat.toFixed(5)}-${lng.toFixed(5)}`,
       name,
       destination: city.trim(),
       category: inferredCategory,
       description:
         detailBits.length > 0
-          ? `${detailBits.join(" · ")} (OpenStreetMap)`
-          : "Live place from OpenStreetMap — verify hours and details locally.",
+          ? `${detailBits.join(" · ")} (Geoapify / OSM)`
+          : "Live place from Geoapify (OpenStreetMap data) — verify hours and details locally.",
       estimatedCostInr: 0,
       priceNote: "Check locally (OSM)",
       bestSeason: "Check locally",
-      address: buildAddress(tags, city.trim()),
+      address: buildGeoapifyAddress(props, city.trim()),
       durationLabel: "Flexible",
       coordinates: { lat, lng },
       source: "osm",
       osmMeta: {
-        cuisine: tags.cuisine?.trim() || undefined,
-        openingHours: tags.opening_hours?.trim() || undefined,
-        religion: tags.religion?.trim() || undefined,
-        dietVegetarian:
-          tags["diet:vegetarian"]?.trim() ||
-          tags["diet:vegan"]?.trim() ||
-          undefined,
-        amenity: tags.amenity?.trim() || undefined,
+        cuisine,
+        openingHours,
+        religion,
+        dietVegetarian,
+        amenity: rawTags?.amenity?.trim() || undefined,
       },
     });
-    if (places.length >= maxPlaces) {
+
+    if (places.length >= GEOAPIFY_RESULT_LIMIT) {
       break;
     }
   }

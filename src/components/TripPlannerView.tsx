@@ -1,12 +1,12 @@
 "use client";
 
 import { OsmGeocodeButton } from "@/components/OsmGeocodeButton";
+import { OsmPlacesSuggestionsPanel } from "@/components/OsmPlacesSuggestionsPanel";
 
 import { useMemo, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import {
   AlertTriangle,
-  Bookmark,
   CalendarDays,
   CheckCircle2,
   Cloud,
@@ -26,7 +26,6 @@ import { useYatraMate } from "@/components/YatraMateProvider";
 import {
   CATEGORY_META,
   DESTINATION_SUGGESTIONS,
-  MOCK_PLACES,
 } from "@/data/mockData";
 import { addDaysToDateString, formatInr, formatLocalDate } from "@/lib/date";
 import { openDirectionsWithPermission } from "@/lib/maps";
@@ -34,7 +33,6 @@ import {
   addPlaceToTripDay,
   calculatePlannedActivitiesCost,
   createNewDraftTrip,
-  isPlaceInDay,
   resizeItineraryDays,
 } from "@/lib/trips";
 import type { ItineraryActivity, Place, PlaceCategory, Trip } from "@/types/travel";
@@ -86,10 +84,6 @@ function TripPlannerInner({
     tone: "success" | "info" | "warning";
     text: string;
   } | null>(null);
-  const [categoryFilter, setCategoryFilter] = useState<PlaceCategory | "all">(
-    "all"
-  );
-  const [showSavedOnly, setShowSavedOnly] = useState(false);
 
   // Custom activity form state
   const [customTitle, setCustomTitle] = useState("");
@@ -134,18 +128,6 @@ function TripPlannerInner({
     Math.max(0, draft.days - 1)
   );
   const plannedCost = calculatePlannedActivitiesCost(draft);
-
-  const filteredPlaces = useMemo(() => {
-    return MOCK_PLACES.filter((place) => {
-      if (categoryFilter !== "all" && place.category !== categoryFilter) {
-        return false;
-      }
-      if (showSavedOnly && !savedPlaceIds.includes(place.id)) {
-        return false;
-      }
-      return true;
-    });
-  }, [categoryFilter, savedPlaceIds, showSavedOnly]);
 
   const handleSelectTrip = (trip: Trip) => {
     setEditedTrip(trip);
@@ -1000,160 +982,25 @@ function TripPlannerInner({
             )}
           </div>
 
-          {/* Right: Add Saved / Sample Places Without Duplicates */}
-          <div className="space-y-4 rounded-3xl border border-stone-200 bg-white p-5 shadow-sm sm:p-6 xl:col-span-5">
-            <div>
-              <h2 className="text-base font-bold text-stone-900 sm:text-lg">
-                Add Places to Day {activeDay?.dayNumber ?? 1}
-              </h2>
-              <p className="mt-0.5 text-xs text-stone-500">
-                Includes attractions, food, hotels, temples, transport, and shopping.
-                Duplicate entries on the same day are blocked.
-              </p>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-1.5">
-              <button
-                type="button"
-                aria-pressed={categoryFilter === "all"}
-                onClick={() => setCategoryFilter("all")}
-                className={`rounded-full px-3 py-1 text-xs font-semibold ${
-                  categoryFilter === "all"
-                    ? "bg-stone-900 text-white"
-                    : "bg-stone-100 text-stone-700 hover:bg-stone-200"
-                }`}
-              >
-                All
-              </button>
-              {Object.entries(CATEGORY_META).map(([key, meta]) => (
-                <button
-                  key={key}
-                  type="button"
-                  aria-pressed={categoryFilter === key}
-                  onClick={() => setCategoryFilter(key as PlaceCategory)}
-                  className={`rounded-full px-3 py-1 text-xs font-semibold ${
-                    categoryFilter === key
-                      ? "bg-teal-700 text-white"
-                      : "bg-stone-100 text-stone-700 hover:bg-stone-200"
-                  }`}
-                >
-                  {meta.label}
-                </button>
-              ))}
-              <button
-                type="button"
-                aria-pressed={showSavedOnly}
-                onClick={() => setShowSavedOnly((prev) => !prev)}
-                className={`ml-auto inline-flex items-center gap-1 rounded-full px-3 py-1 text-xs font-semibold ${
-                  showSavedOnly
-                    ? "bg-amber-100 text-amber-900 ring-1 ring-amber-300"
-                    : "bg-stone-100 text-stone-700"
-                }`}
-              >
-                <Bookmark className="h-3 w-3" />
-                Saved Only
-              </button>
-            </div>
-
-            <div className="max-h-[34rem] space-y-3 overflow-y-auto pr-1">
-              {filteredPlaces.map((place) => {
-                const alreadyInDay = activeDay
-                  ? isPlaceInDay(activeDay, place)
-                  : false;
-                const isSaved = savedPlaceIds.includes(place.id);
-                const meta = CATEGORY_META[place.category];
-
-                return (
-                  <div
-                    key={place.id}
-                    className="rounded-2xl border border-stone-200 p-3.5"
-                  >
-                    <div className="flex items-start justify-between gap-2">
-                      <div>
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <span
-                            className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ring-1 ${meta.badgeClass}`}
-                          >
-                            {meta.label}
-                          </span>
-                          <span className="text-[11px] font-medium text-stone-500">
-                            {place.destination}
-                          </span>
-                        </div>
-                        <h3 className="mt-1.5 text-sm font-bold text-stone-900">
-                          {place.name}
-                        </h3>
-                      </div>
-
-                      <button
-                        type="button"
-                        onClick={() => void handleToggleSavePlace(place.id)}
-                        aria-label={isSaved ? "Unsave place" : "Save place"}
-                        className={`rounded-full p-1.5 ${
-                          isSaved
-                            ? "bg-teal-50 text-teal-700"
-                            : "bg-stone-100 text-stone-500 hover:text-stone-800"
-                        }`}
-                      >
-                        <Bookmark
-                          className={`h-4 w-4 ${isSaved ? "fill-teal-700" : ""}`}
-                        />
-                      </button>
-                    </div>
-
-                    <p className="mt-1 text-xs text-stone-600">
-                      {place.description}
-                    </p>
-
-                    <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 text-[11px] text-stone-500">
-                      <span>
-                        Best: {place.bestSeason} · Est.{" "}
-                        {place.estimatedCostInr === 0
-                          ? "Free"
-                          : formatInr(place.estimatedCostInr)}
-                      </span>
-                      <div className="flex items-center gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() =>
-                            void handleOpenDirections({
-                              placeName: place.name,
-                              address: place.address,
-                              coordinates: place.coordinates,
-                            })
-                          }
-                          className="inline-flex min-h-8 items-center gap-1 rounded-lg border border-stone-300 bg-white px-2.5 py-1 font-semibold text-stone-700 hover:bg-stone-50"
-                        >
-                          <Navigation className="h-3 w-3 text-teal-700" />
-                          Map
-                        </button>
-                        <button
-                          type="button"
-                          disabled={alreadyInDay}
-                          onClick={() => handleAddPlaceToDay(place)}
-                          className={`inline-flex min-h-8 items-center gap-1 rounded-lg px-2.5 py-1 font-semibold transition ${
-                            alreadyInDay
-                              ? "cursor-not-allowed bg-stone-100 text-stone-600 ring-1 ring-stone-200"
-                              : "bg-teal-700 text-white hover:bg-teal-800"
-                          }`}
-                        >
-                          {alreadyInDay
-                            ? `In Day ${activeDay?.dayNumber ?? 1}`
-                            : `+ Day ${activeDay?.dayNumber ?? 1}`}
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-                );
-              })}
-
-              {filteredPlaces.length === 0 && (
-                <p className="py-8 text-center text-xs text-stone-500">
-                  No sample places match this filter yet.
-                </p>
-              )}
-            </div>
-          </div>
+          {/* Right: Live OpenStreetMap Places to Add Without Duplicates */}
+          <OsmPlacesSuggestionsPanel
+            title={`Add Places to Day ${activeDay?.dayNumber ?? 1}`}
+            subtitle="Search live OpenStreetMap places by destination and category. Duplicate entries on the same day are blocked."
+            defaultDestination={draft.destination}
+            savedPlaceIds={savedPlaceIds}
+            onToggleSavePlace={handleToggleSavePlace}
+            onDirections={(place) =>
+              handleOpenDirections({
+                placeName: place.name,
+                address: place.address,
+                coordinates: place.coordinates,
+              })
+            }
+            activeDay={activeDay}
+            onAddPlaceToDay={handleAddPlaceToDay}
+            layout="list"
+            wrapperClassName="space-y-4 rounded-3xl border border-stone-200 bg-white p-5 shadow-sm sm:p-6 xl:col-span-5"
+          />
         </section>
       </div>
     </AppShell>

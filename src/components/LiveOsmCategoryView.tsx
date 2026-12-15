@@ -21,6 +21,10 @@ import {
 import { AppShell } from "@/components/AppShell";
 import { useYatraMate } from "@/components/YatraMateProvider";
 import { openDirectionsWithPermission } from "@/lib/maps";
+import {
+  fetchOsmPlacesClient,
+  formatOsmRetrievedLabel,
+} from "@/lib/osmClient";
 import { addPlaceToTripDay, isPlaceInDay } from "@/lib/trips";
 import type { Place } from "@/types/travel";
 
@@ -113,59 +117,29 @@ export function LiveOsmCategoryView({ mode }: LiveOsmCategoryViewProps) {
     setStatusMessage(null);
     setLastSearchedQuery(city);
 
-    try {
-      const params = new URLSearchParams({
-        city,
-        category: mode,
-      });
-      const res = await fetch(`/api/osm/places?${params.toString()}`);
-      const data = (await res.json()) as
-        | {
-            ok: true;
-            cityDisplayName: string;
-            places: Place[];
-            cached?: boolean;
-            retrievedAt?: string;
-          }
-        | {
-            ok: false;
-            message?: string;
-          };
+    const res = await fetchOsmPlacesClient(city, mode, {
+      stripSampleCatalogNote: true,
+    });
+    setLoading(false);
 
-      if (!res.ok || !data.ok) {
-        const cleanMessage = (!data.ok && data.message ? data.message : "")
-          .replace(/\s*Showing sample catalog below\./i, "")
-          .trim();
-        setPlaces(null);
-        setCityDisplayName(null);
-        setRetrievalMeta(null);
-        setErrorState(
-          cleanMessage ||
-            "OpenStreetMap places search is temporarily unavailable. Check your connection and retry."
-        );
-        return;
-      }
-
-      setCityDisplayName(data.cityDisplayName);
-      setPlaces(data.places);
-      setRetrievalMeta(
-        data.retrievedAt
-          ? {
-              cached: Boolean(data.cached),
-              retrievedAt: data.retrievedAt,
-            }
-          : null
-      );
-    } catch {
+    if (!res.ok) {
       setPlaces(null);
       setCityDisplayName(null);
       setRetrievalMeta(null);
-      setErrorState(
-        "Could not reach the live OpenStreetMap places service. Please retry in a moment."
-      );
-    } finally {
-      setLoading(false);
+      setErrorState(res.message);
+      return;
     }
+
+    setCityDisplayName(res.cityDisplayName);
+    setPlaces(res.places);
+    setRetrievalMeta(
+      res.retrievedAt
+        ? {
+            cached: res.cached,
+            retrievedAt: res.retrievedAt,
+          }
+        : null
+    );
   };
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -263,15 +237,26 @@ export function LiveOsmCategoryView({ mode }: LiveOsmCategoryViewProps) {
                   ? "Search live restaurants, cafes, and eateries mapped in OpenStreetMap for your destination. Only tagged OpenStreetMap fields are shown; menus and prices are not invented."
                   : "Search live places of worship mapped in OpenStreetMap for your destination. Darshan schedules, aarti times, and dress rules must be verified directly with the temple trust."}
               </p>
-              <a
-                href="https://www.openstreetmap.org/copyright"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="mt-2 inline-flex items-center gap-1 rounded-full bg-stone-100 px-3 py-1 text-[11px] font-medium text-stone-700 hover:bg-stone-200"
-              >
-                © OpenStreetMap contributors
-                <ExternalLink className="h-3 w-3" />
-              </a>
+              <div className="mt-2 flex flex-wrap gap-1.5">
+                <a
+                  href="https://www.geoapify.com/"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 rounded-full bg-stone-100 px-3 py-1 text-[11px] font-medium text-stone-700 hover:bg-stone-200"
+                >
+                  Powered by Geoapify
+                  <ExternalLink className="h-3 w-3" />
+                </a>
+                <a
+                  href="https://www.openstreetmap.org/copyright"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 rounded-full bg-stone-100 px-3 py-1 text-[11px] font-medium text-stone-700 hover:bg-stone-200"
+                >
+                  © OpenStreetMap contributors
+                  <ExternalLink className="h-3 w-3" />
+                </a>
+              </div>
             </div>
 
             {targetTrip ? (
@@ -498,14 +483,10 @@ export function LiveOsmCategoryView({ mode }: LiveOsmCategoryViewProps) {
               <div className="flex flex-wrap items-center gap-3">
                 {retrievalMeta && (
                   <span className="rounded-full bg-stone-100 px-2.5 py-0.5 text-[11px] font-medium text-stone-700">
-                    {retrievalMeta.cached ? "Cached result" : "Live result"} ·
-                    retrieved{" "}
-                    {new Intl.DateTimeFormat("en-IN", {
-                      day: "numeric",
-                      month: "short",
-                      hour: "2-digit",
-                      minute: "2-digit",
-                    }).format(new Date(retrievalMeta.retrievedAt))}
+                    {formatOsmRetrievedLabel(
+                      retrievalMeta.cached,
+                      retrievalMeta.retrievedAt
+                    )}
                   </span>
                 )}
                 <span>Data © OpenStreetMap contributors</span>

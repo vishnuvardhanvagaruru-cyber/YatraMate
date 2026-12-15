@@ -29,7 +29,10 @@ export async function GET(request: Request) {
     return NextResponse.json({
       ok: true,
       result,
-      attribution: "© OpenStreetMap contributors",
+      attribution:
+        result.provider === "photon"
+          ? "Geocoded via Photon · © OpenStreetMap contributors"
+          : "© OpenStreetMap contributors",
     });
   } catch (err) {
     if (err instanceof OsmServiceError) {

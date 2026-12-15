@@ -24,8 +24,8 @@ export async function GET(request: Request) {
     return NextResponse.json(
       {
         ok: false,
-        fallback: true,
-        message: "Enter a city or destination (at least 2 characters) to search OpenStreetMap.",
+        reason: "invalid_query",
+        message: "Enter a city or destination (at least 2 characters) to search places.",
       },
       { status: 400 }
     );
@@ -39,16 +39,15 @@ export async function GET(request: Request) {
       places: data.places,
       cached: data.cached,
       retrievedAt: data.retrievedAt,
-      attribution: "© OpenStreetMap contributors",
+      attribution: "Powered by Geoapify · © OpenStreetMap contributors",
     });
   } catch (err) {
     if (err instanceof OsmServiceError) {
       return NextResponse.json(
         {
           ok: false,
-          fallback: true,
           reason: err.kind,
-          message: `${err.message} Showing sample catalog below.`,
+          message: err.message,
         },
         { status: err.statusCode }
       );
@@ -57,11 +56,8 @@ export async function GET(request: Request) {
     return NextResponse.json(
       {
         ok: false,
-        fallback: true,
-        message:
-          err instanceof Error && err.message.includes("Could not locate")
-            ? `${err.message} Showing sample catalog below.`
-            : "OpenStreetMap Overpass/Nominatim is temporarily busy or unreachable. Showing sample catalog below.",
+        reason: "network",
+        message: "Live place search failed unexpectedly. Please try again.",
       },
       { status: 503 }
     );

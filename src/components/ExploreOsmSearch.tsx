@@ -16,6 +16,11 @@ import { useYatraMate } from "@/components/YatraMateProvider";
 import { CATEGORY_META } from "@/data/mockData";
 import { formatInr } from "@/lib/date";
 import { openDirectionsWithPermission } from "@/lib/maps";
+import {
+  fetchOsmPlacesClient,
+  formatOsmRetrievedLabel,
+  OSM_CATEGORY_OPTIONS,
+} from "@/lib/osmClient";
 import { addPlaceToTripDay, isPlaceInDay } from "@/lib/trips";
 import type { Place, PlaceCategory, Trip } from "@/types/travel";
 
@@ -27,16 +32,6 @@ interface ExploreOsmSearchProps {
   onSaveTrip: (trip: Trip) => Promise<{ ok: boolean; conflict?: boolean; message: string }>;
   onNotify: (msg: { tone: "success" | "warning" | "info"; text: string }) => void;
 }
-
-const OSM_CATEGORIES: Array<{ value: PlaceCategory | "all"; label: string }> = [
-  { value: "all", label: "All Categories" },
-  { value: "attraction", label: "Attractions" },
-  { value: "food", label: "Food & Cafes" },
-  { value: "hotel", label: "Stays & Hotels" },
-  { value: "temple", label: "Temples" },
-  { value: "transport", label: "Transport Hubs" },
-  { value: "shopping", label: "Markets & Shops" },
-];
 
 export function ExploreOsmSearch({
   targetTrip,
@@ -79,62 +74,33 @@ export function ExploreOsmSearch({
     setLoading(true);
     setErrorNote(null);
 
-    try {
-      const params = new URLSearchParams({
-        city,
-        category: osmCategory,
-      });
-      const res = await fetch(`/api/osm/places?${params.toString()}`);
-      const data = (await res.json()) as
-        | {
-            ok: true;
-            cityDisplayName: string;
-            places: Place[];
-            cached?: boolean;
-            retrievedAt?: string;
-          }
-        | {
-            ok: false;
-            fallback?: boolean;
-            message?: string;
-          };
+    const res = await fetchOsmPlacesClient(city, osmCategory, {
+      stripSampleCatalogNote: true,
+    });
+    setLoading(false);
 
-      if (!res.ok || !data.ok) {
-        setResults(null);
-        setCityDisplayName(null);
-        setRetrievalMeta(null);
-        setErrorNote(
-          !data.ok && data.message
-            ? `${data.message} Browse the local sample catalog below.`
-            : "Live OpenStreetMap search is temporarily unavailable. Browse the local sample catalog below."
-        );
-        return;
-      }
-
-      setCityDisplayName(data.cityDisplayName);
-      setResults(data.places);
-      setRetrievalMeta(
-        data.retrievedAt
-          ? {
-              cached: Boolean(data.cached),
-              retrievedAt: data.retrievedAt,
-            }
-          : null
-      );
-      if (data.places.length === 0) {
-        setErrorNote(
-          `No mapped OpenStreetMap results returned for ${data.cityDisplayName} in this category. Try "All Categories" or browse the sample catalog below.`
-        );
-      }
-    } catch {
+    if (!res.ok) {
       setResults(null);
       setCityDisplayName(null);
       setRetrievalMeta(null);
+      setErrorNote(res.message);
+      return;
+    }
+
+    setCityDisplayName(res.cityDisplayName);
+    setResults(res.places);
+    setRetrievalMeta(
+      res.retrievedAt
+        ? {
+            cached: res.cached,
+            retrievedAt: res.retrievedAt,
+          }
+        : null
+    );
+    if (res.places.length === 0) {
       setErrorNote(
-        "Could not reach the OpenStreetMap search endpoint. Browse the local sample catalog below."
+        `No matching Geoapify/OpenStreetMap places returned for ${res.cityDisplayName} in this category.`
       );
-    } finally {
-      setLoading(false);
     }
   };
 
@@ -201,15 +167,26 @@ export function ExploreOsmSearch({
           </p>
         </div>
 
-        <a
-          href="https://www.openstreetmap.org/copyright"
-          target="_blank"
-          rel="noopener noreferrer"
-          className="inline-flex shrink-0 items-center gap-1 rounded-full bg-stone-100 px-3 py-1 text-[11px] font-medium text-stone-700 hover:bg-stone-200"
-        >
-          © OpenStreetMap contributors
-          <ExternalLink className="h-3 w-3" />
-        </a>
+        <div className="flex flex-wrap gap-1.5">
+          <a
+            href="https://www.geoapify.com/"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex shrink-0 items-center gap-1 rounded-full bg-stone-100 px-3 py-1 text-[11px] font-medium text-stone-700 hover:bg-stone-200"
+          >
+            Powered by Geoapify
+            <ExternalLink className="h-3 w-3" />
+          </a>
+          <a
+            href="https://www.openstreetmap.org/copyright"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex shrink-0 items-center gap-1 rounded-full bg-stone-100 px-3 py-1 text-[11px] font-medium text-stone-700 hover:bg-stone-200"
+          >
+            © OpenStreetMap contributors
+            <ExternalLink className="h-3 w-3" />
+          </a>
+        </div>
       </div>
 
       {/* Active travel preference summary */}
@@ -265,7 +242,7 @@ export function ExploreOsmSearch({
             }
             className="w-full rounded-xl border border-stone-300 bg-white px-3 py-2.5 text-sm text-stone-900"
           >
-            {OSM_CATEGORIES.map((opt) => (
+            {OSM_CATEGORY_OPTIONS.map((opt) => (
               <option key={opt.value} value={opt.value}>
                 {opt.label}
               </option>
@@ -313,14 +290,10 @@ export function ExploreOsmSearch({
               </p>
               {retrievalMeta && (
                 <span className="rounded-full bg-stone-100 px-2.5 py-0.5 text-[11px] font-medium text-stone-700">
-                  {retrievalMeta.cached ? "Cached result" : "Live result"} ·
-                  retrieved{" "}
-                  {new Intl.DateTimeFormat("en-IN", {
-                    day: "numeric",
-                    month: "short",
-                    hour: "2-digit",
-                    minute: "2-digit",
-                  }).format(new Date(retrievalMeta.retrievedAt))}
+                  {formatOsmRetrievedLabel(
+                    retrievalMeta.cached,
+                    retrievalMeta.retrievedAt
+                  )}
                 </span>
               )}
             </div>

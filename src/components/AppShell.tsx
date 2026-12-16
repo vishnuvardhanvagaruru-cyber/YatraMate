@@ -172,7 +172,7 @@ export function AppShell({ children }: AppShellProps) {
                 YatraMate
               </p>
               <p className="truncate text-[11px] font-medium text-stone-600">
-                {syncMode === "cloud" ? "Cloud Synced" : "Local Demo Mode"}
+                {syncMode === "cloud" ? "Cloud Synced" : "Saved in Browser"}
               </p>
             </div>
           </Link>

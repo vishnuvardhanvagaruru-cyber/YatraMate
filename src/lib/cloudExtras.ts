@@ -18,7 +18,7 @@ import type {
 const UUID_REGEX =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
-const DEFAULT_SAFETY_CHECKLIST_IDS = ["chk-id"];
+const EMPTY_SAFETY_CHECKLIST_IDS: string[] = [];
 
 interface SupabaseErrorLike {
   code?: string;
@@ -357,7 +357,7 @@ export async function fetchAllCloudExtras(
       guides: [],
       safetyChecklist: {
         existsInCloud: false,
-        checklistIds: DEFAULT_SAFETY_CHECKLIST_IDS,
+        checklistIds: EMPTY_SAFETY_CHECKLIST_IDS,
         updatedAt: null,
       },
       personalSafetyContacts: [],
@@ -391,12 +391,12 @@ export async function fetchAllCloudExtras(
           existsInCloud: true,
           checklistIds: Array.isArray(safetyRow.checklist_ids)
             ? safetyRow.checklist_ids
-            : DEFAULT_SAFETY_CHECKLIST_IDS,
+            : EMPTY_SAFETY_CHECKLIST_IDS,
           updatedAt: safetyRow.updated_at,
         }
       : {
           existsInCloud: false,
-          checklistIds: DEFAULT_SAFETY_CHECKLIST_IDS,
+          checklistIds: EMPTY_SAFETY_CHECKLIST_IDS,
           updatedAt: null,
         },
     personalSafetyContacts: (
@@ -642,7 +642,7 @@ export async function saveCloudSafetyChecklist(
     return {
       ok: false,
       conflict: true,
-      latestValue: DEFAULT_SAFETY_CHECKLIST_IDS,
+      latestValue: EMPTY_SAFETY_CHECKLIST_IDS,
       latestUpdatedAt: null,
       message:
         "Your cloud safety checklist was reset on another device. Reload or confirm saving your version.",

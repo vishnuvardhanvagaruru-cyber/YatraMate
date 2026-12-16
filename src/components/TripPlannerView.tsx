@@ -15,7 +15,6 @@ import {
   Navigation,
   Plus,
   RefreshCw,
-  RotateCcw,
   Save,
   Trash2,
   Users,
@@ -69,7 +68,6 @@ function TripPlannerInner({
     saveTrip,
     toggleSavePlace,
     refreshCloudData,
-    resetLocalDemo,
   } = useYatraMate();
 
   const isLoadingCloud = syncMode === "cloud" && (authLoading || cloudLoading);
@@ -348,16 +346,6 @@ function TripPlannerInner({
     });
   };
 
-  const handleResetDemo = () => {
-    resetLocalDemo();
-    setEditedTrip(null);
-    setSelectedDay(1);
-    setStatusMessage({
-      tone: "info",
-      text: "Restored initial mock trips and saved places.",
-    });
-  };
-
   return (
     <AppShell>
       <div className="space-y-6">
@@ -377,7 +365,7 @@ function TripPlannerInner({
                   }`}
                 >
                   <Cloud className="h-3 w-3" />
-                  {syncMode === "cloud" ? "Cloud Synced" : "Local Demo"}
+                  {syncMode === "cloud" ? "Cloud Synced" : "Saved in Browser"}
                 </span>
               </div>
               <p className="mt-0.5 text-xs text-stone-500 sm:text-sm">
@@ -395,7 +383,7 @@ function TripPlannerInner({
                 <Plus className="h-4 w-4" />
                 New Trip
               </button>
-              {syncMode === "cloud" ? (
+              {syncMode === "cloud" && (
                 <button
                   type="button"
                   onClick={() => void refreshCloudData()}
@@ -403,15 +391,6 @@ function TripPlannerInner({
                 >
                   <RefreshCw className="h-3.5 w-3.5" />
                   Refresh Cloud
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  onClick={handleResetDemo}
-                  className="inline-flex min-h-10 items-center gap-1.5 rounded-xl border border-stone-300 bg-white px-3 py-2 text-xs font-medium text-stone-700 transition hover:bg-stone-50"
-                >
-                  <RotateCcw className="h-3.5 w-3.5" />
-                  Reset Demo
                 </button>
               )}
             </div>

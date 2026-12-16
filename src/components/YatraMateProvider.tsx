@@ -300,7 +300,7 @@ export function YatraMateProvider({ children }: { children: React.ReactNode }) {
   const [cloudExpenses, setCloudExpenses] = useState<CustomExpense[]>([]);
   const [cloudBookings, setCloudBookings] = useState<UserBookingRecord[]>([]);
   const [cloudGuides, setCloudGuides] = useState<UserGuideContact[]>([]);
-  const [cloudChecklistIds, setCloudChecklistIds] = useState<string[]>(["chk-id"]);
+  const [cloudChecklistIds, setCloudChecklistIds] = useState<string[]>([]);
   const [cloudChecklistUpdatedAt, setCloudChecklistUpdatedAt] =
     useState<string | null>(null);
   const [cloudChecklistExists, setCloudChecklistExists] = useState<boolean>(false);
@@ -320,7 +320,7 @@ export function YatraMateProvider({ children }: { children: React.ReactNode }) {
     setCloudExpenses([]);
     setCloudBookings([]);
     setCloudGuides([]);
-    setCloudChecklistIds(["chk-id"]);
+    setCloudChecklistIds([]);
     setCloudChecklistUpdatedAt(null);
     setCloudChecklistExists(false);
     setSafetyChecklistConflict(null);

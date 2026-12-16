@@ -118,7 +118,7 @@ export function JourneysView() {
               </h1>
               <p className="mt-1 text-xs text-stone-500 sm:text-sm">
                 Chronological timeline of upcoming, past, and draft trips, plus
-                your locally simulated guide and ticket items.
+                your saved guide contacts and booking records.
               </p>
             </div>
 

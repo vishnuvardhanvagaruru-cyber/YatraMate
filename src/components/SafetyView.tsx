@@ -12,7 +12,6 @@ import {
   Pencil,
   PhoneCall,
   Plus,
-  ShieldAlert,
   ShieldCheck,
   Square,
   TrainFront,
@@ -22,7 +21,6 @@ import {
 import { AppShell } from "@/components/AppShell";
 import { StorageScopeBadge } from "@/components/StorageScopeBadge";
 import { useYatraMate } from "@/components/YatraMateProvider";
-import { DEMO_SAFETY_CONTACTS } from "@/data/mockData";
 import type { PersonalSafetyContact } from "@/types/travel";
 
 const OFFICIAL_INDIA_HELPLINES = [
@@ -503,50 +501,6 @@ export function SafetyView() {
                   ))}
                 </ul>
               )}
-            </div>
-
-            {/* Demo Sample Contacts */}
-            <div className="rounded-3xl border border-amber-200 bg-amber-50/70 p-5 shadow-sm">
-              <div className="flex items-start gap-3">
-                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-amber-100 text-amber-800">
-                  <ShieldAlert className="h-5 w-5" />
-                </span>
-                <div>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <h2 className="text-sm font-bold text-amber-950">
-                      Sample Contact Placeholders
-                    </h2>
-                    <span className="rounded-full bg-amber-200 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-amber-950">
-                      Demo Data Only
-                    </span>
-                  </div>
-                  <p className="mt-1 text-xs leading-relaxed text-amber-900">
-                    Non-callable UI placeholders only — add your real contacts
-                    above.
-                  </p>
-                </div>
-              </div>
-
-              <div className="mt-3 space-y-2">
-                {DEMO_SAFETY_CONTACTS.map((contact) => (
-                  <div
-                    key={contact.id}
-                    className="rounded-2xl border border-amber-200 bg-white/90 p-3 text-xs"
-                  >
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="font-semibold text-stone-900">
-                        {contact.label}
-                      </span>
-                      <span className="rounded-lg bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-950">
-                        {contact.sampleNumber}
-                      </span>
-                    </div>
-                    <p className="mt-1 text-[11px] text-stone-600">
-                      {contact.note}
-                    </p>
-                  </div>
-                ))}
-              </div>
             </div>
           </div>
         </section>

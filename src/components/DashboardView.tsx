@@ -26,10 +26,7 @@ import {
 import { AppShell } from "@/components/AppShell";
 import { OsmPlacesSuggestionsPanel } from "@/components/OsmPlacesSuggestionsPanel";
 import { useYatraMate } from "@/components/YatraMateProvider";
-import {
-  CATEGORY_META,
-  DEMO_SAFETY_CONTACTS,
-} from "@/data/mockData";
+import { CATEGORY_META } from "@/data/mockData";
 import { addDaysToDateString, formatInr, formatLocalDate } from "@/lib/date";
 import { openDirectionsWithPermission } from "@/lib/maps";
 import {
@@ -42,6 +39,7 @@ export function DashboardView() {
   const {
     trips,
     savedPlaceIds,
+    personalSafetyContacts,
     syncMode,
     authLoading,
     cloudLoading,
@@ -89,7 +87,7 @@ export function DashboardView() {
                 <Cloud className="h-3.5 w-3.5" />
                 {syncMode === "cloud"
                   ? "Cloud Sync Active · ym2_trips"
-                  : "Local Demo Mode · Mock Data"}
+                  : "Saved in Browser · Sign in for Cloud Sync"}
               </div>
               <h1 className="text-2xl font-bold tracking-tight text-stone-900 sm:text-3xl">
                 Plan your next journey calmly
@@ -255,7 +253,7 @@ export function DashboardView() {
               </span>
               <div>
                 <p className="text-sm font-bold text-stone-900">Weather Guide</p>
-                <p className="text-xs text-stone-500">Demo seasonal outlook</p>
+                <p className="text-xs text-stone-500">Live 3-day WeatherAPI forecast</p>
               </div>
             </div>
             <ArrowRight className="h-4 w-4 text-stone-400" />
@@ -271,7 +269,7 @@ export function DashboardView() {
               </span>
               <div>
                 <p className="text-sm font-bold text-stone-900">Temple &amp; Darshan</p>
-                <p className="text-xs text-stone-500">Sample timings &amp; dress code</p>
+                <p className="text-xs text-stone-500">Live Geoapify temple search</p>
               </div>
             </div>
             <ArrowRight className="h-4 w-4 text-stone-400" />
@@ -367,7 +365,7 @@ export function DashboardView() {
               </span>
               <div>
                 <p className="text-sm font-bold text-stone-900">Notifications</p>
-                <p className="text-xs text-stone-500">Trip reminders &amp; demo notices</p>
+                <p className="text-xs text-stone-500">Trip date &amp; budget reminders</p>
               </div>
             </div>
             <ArrowRight className="h-4 w-4 text-stone-400" />
@@ -477,25 +475,36 @@ export function DashboardView() {
             ) : (
               <div className="py-10 text-center">
                 <p className="text-base font-bold text-stone-900">
-                  No cloud trips saved yet
+                  No trips planned yet
                 </p>
                 <p className="mt-1 text-xs text-stone-500 sm:text-sm">
-                  Create a new trip or import your local demo trips in Saved Trips.
+                  {syncMode === "cloud" && pendingLocalTrips.length > 0
+                    ? "Create a new trip, explore live places, or import your browser trips in Saved Trips."
+                    : "Create your first trip in the Trip Planner, or explore live places around any destination."}
                 </p>
-                <div className="mt-4 flex justify-center gap-3">
+                <div className="mt-4 flex flex-wrap justify-center gap-3">
                   <Link
                     href="/planner?mode=new"
                     className="inline-flex min-h-10 items-center gap-1.5 rounded-xl bg-teal-700 px-4 py-2 text-xs font-semibold text-white hover:bg-teal-800"
                   >
                     <Plus className="h-4 w-4" />
-                    Plan New Trip
+                    Create a Trip
                   </Link>
                   <Link
-                    href="/trips"
-                    className="inline-flex min-h-10 items-center gap-1.5 rounded-xl border border-stone-300 px-4 py-2 text-xs font-semibold text-stone-700 hover:bg-stone-50"
+                    href="/explore"
+                    className="inline-flex min-h-10 items-center gap-1.5 rounded-xl border border-stone-300 bg-white px-4 py-2 text-xs font-semibold text-stone-700 hover:bg-stone-50"
                   >
-                    Saved Trips
+                    <Compass className="h-4 w-4 text-teal-700" />
+                    Explore Places
                   </Link>
+                  {syncMode === "cloud" && pendingLocalTrips.length > 0 && (
+                    <Link
+                      href="/trips"
+                      className="inline-flex min-h-10 items-center gap-1.5 rounded-xl border border-amber-300 bg-amber-50 px-4 py-2 text-xs font-semibold text-amber-900 hover:bg-amber-100"
+                    >
+                      Import Saved Trips
+                    </Link>
+                  )}
                 </div>
               </div>
             )}
@@ -551,60 +560,72 @@ export function DashboardView() {
 
                 {trips.length === 0 && (
                   <p className="text-xs text-stone-500">
-                    No saved trips yet. Create one or check Saved Trips to import
-                    local drafts.
+                    No saved trips yet. Create a trip in Trip Planner or explore
+                    places first.
                   </p>
                 )}
               </div>
             </div>
 
-            {/* Clearly Labeled Safety Demo Card */}
-            <div className="rounded-3xl border border-amber-200 bg-amber-50/70 p-5 shadow-sm">
+            {/* Official Helplines & Personal Emergency Contacts */}
+            <div className="rounded-3xl border border-stone-200 bg-white p-5 shadow-sm">
               <div className="flex items-start gap-3">
-                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-amber-100 text-amber-800">
+                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-rose-50 text-rose-700">
                   <ShieldAlert className="h-5 w-5" />
                 </span>
                 <div>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <h2 className="text-sm font-bold text-amber-950">
-                      Safety Information Preview
-                    </h2>
-                    <span className="rounded-full bg-amber-200/80 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-amber-900">
-                      Demo Data Only
-                    </span>
-                  </div>
-                  <p className="mt-1 text-xs leading-relaxed text-amber-900">
-                    The numbers below are sample demo data for layout testing.
-                    YatraMate is a planning tool only and does not dispatch
-                    emergency help.
+                  <h2 className="text-sm font-bold text-stone-900">
+                    Official Helplines &amp; Your Contacts
+                  </h2>
+                  <p className="mt-1 text-xs leading-relaxed text-stone-600">
+                    Official India numbers: <strong>112</strong> National
+                    Emergency · <strong>100</strong> Police · <strong>101</strong>{" "}
+                    Fire · <strong>102</strong> Ambulance · <strong>108</strong>{" "}
+                    Disaster Management · <strong>1363</strong> or{" "}
+                    <strong>1800-11-1363</strong> Tourist Helpline. YatraMate is a
+                    planning tool only and does not dispatch emergency help.
                   </p>
                 </div>
               </div>
 
-              <div className="mt-3 space-y-2">
-                {DEMO_SAFETY_CONTACTS.map((contact) => (
-                  <div
-                    key={contact.id}
-                    className="rounded-2xl border border-amber-200/80 bg-white/90 p-3 text-xs"
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="font-semibold text-stone-900">
-                        {contact.label}
-                      </span>
-                      <span className="rounded-lg bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-950">
-                        {contact.sampleNumber}
-                      </span>
+              <div className="mt-3 space-y-2 border-t border-stone-100 pt-3">
+                <p className="text-[11px] font-semibold uppercase tracking-wide text-stone-500">
+                  Your Personal Emergency Contacts
+                </p>
+                {personalSafetyContacts.length === 0 ? (
+                  <p className="text-xs text-stone-500">
+                    No personal emergency contacts saved yet. Add trusted family,
+                    accommodation, or local contacts in the Safety Center.
+                  </p>
+                ) : (
+                  personalSafetyContacts.slice(0, 3).map((contact) => (
+                    <div
+                      key={contact.id}
+                      className="rounded-2xl border border-stone-200 bg-stone-50/70 p-3 text-xs"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-semibold text-stone-900">
+                          {contact.label}
+                        </span>
+                        <span className="font-semibold text-teal-800">
+                          {contact.contactDetail}
+                        </span>
+                      </div>
+                      {contact.note && (
+                        <p className="mt-1 text-[11px] text-stone-600">
+                          {contact.note}
+                        </p>
+                      )}
                     </div>
-                    <p className="mt-1 text-[11px] text-stone-600">{contact.note}</p>
-                  </div>
-                ))}
+                  ))
+                )}
               </div>
 
               <Link
                 href="/safety"
-                className="mt-3 inline-flex items-center gap-1.5 text-xs font-semibold text-amber-950 underline-offset-2 hover:underline"
+                className="mt-3 inline-flex items-center gap-1.5 text-xs font-semibold text-teal-700 hover:text-teal-800"
               >
-                Open full Safety Guide &amp; official helplines
+                Open Safety Center &amp; manage contacts
                 <ArrowRight className="h-3.5 w-3.5" />
               </Link>
             </div>

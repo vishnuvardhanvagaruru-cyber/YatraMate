@@ -1,51 +1,62 @@
-import {
-  DEMO_SEASONAL_WEATHER,
-  DEMO_TEMPLE_GUIDES,
-  MOCK_PLACES,
-} from "@/data/mockData";
 import { formatInr, formatLocalDate } from "@/lib/date";
+import { GENERAL_PACKING_ITEMS } from "@/lib/packing";
 import { calculatePlannedActivitiesCost } from "@/lib/trips";
-import type { LocalTravelPreferences, Place, Trip } from "@/types/travel";
+import type {
+  LocalTravelPreferences,
+  PlaceCategory,
+  Trip,
+} from "@/types/travel";
+
+export interface AssistantPlaceSearchRequest {
+  category: PlaceCategory | "all";
+  label: string;
+}
 
 export interface AssistantReply {
   summary: string;
   bullets: string[];
-  suggestedPlaces: Place[];
+  placeSearchRequest: AssistantPlaceSearchRequest | null;
+  weatherCheckRequested?: boolean;
 }
 
-function scorePlaceByPreferences(
-  place: Place,
+function inferCategoryFromQueryAndPrefs(
+  q: string,
   prefs?: LocalTravelPreferences
-): number {
-  if (!prefs) return 0;
-  let score = 0;
-
-  if (prefs.interests.includes("Heritage & Forts") && place.category === "attraction") {
-    score += 2;
+): AssistantPlaceSearchRequest {
+  if (q.includes("hotel") || q.includes("stay") || q.includes("lodg")) {
+    return { category: "hotel", label: "Live Hotels & Stays" };
   }
-  if (prefs.interests.includes("Temples & Culture") && place.category === "temple") {
-    score += 2;
-  }
-  if (prefs.interests.includes("Local Food") && place.category === "food") {
-    score += 2;
-  }
-  if (prefs.interests.includes("Markets & Crafts") && place.category === "shopping") {
-    score += 2;
+  if (q.includes("shop") || q.includes("market") || q.includes("bazaar")) {
+    return { category: "shopping", label: "Live Markets & Shops" };
   }
   if (
-    prefs.interests.includes("Nature & Ghats") &&
-    /ghat|lake|river|fort/i.test(`${place.name} ${place.description}`)
+    q.includes("transport") ||
+    q.includes("station") ||
+    q.includes("transit")
   ) {
-    score += 2;
+    return { category: "transport", label: "Live Transport Hubs" };
+  }
+  if (q.includes("attraction") || q.includes("fort") || q.includes("sight")) {
+    return { category: "attraction", label: "Live Attractions" };
   }
 
-  if (prefs.budgetPreference === "Budget" && place.estimatedCostInr <= 500) {
-    score += 1;
-  } else if (prefs.budgetPreference === "Comfort" && place.estimatedCostInr >= 500) {
-    score += 1;
+  const interests = prefs?.interests ?? [];
+  if (interests.length === 1) {
+    if (interests[0] === "Temples & Culture") {
+      return { category: "temple", label: "Live Temples & Shrines" };
+    }
+    if (interests[0] === "Local Food") {
+      return { category: "food", label: "Live Food & Cafes" };
+    }
+    if (interests[0] === "Markets & Crafts") {
+      return { category: "shopping", label: "Live Markets & Shops" };
+    }
+    if (interests[0] === "Heritage & Forts") {
+      return { category: "attraction", label: "Live Attractions" };
+    }
   }
 
-  return score;
+  return { category: "all", label: "Live Places (All Categories)" };
 }
 
 export function generateLocalAssistantReply(options: {
@@ -57,26 +68,6 @@ export function generateLocalAssistantReply(options: {
   const q = options.prompt.trim().toLowerCase();
   const trip = options.trip;
   const prefs = options.preferences;
-  const destinationCity = trip
-    ? trip.destination.split(",")[0].trim().toLowerCase()
-    : "";
-
-  const basePlaces = destinationCity
-    ? MOCK_PLACES.filter((p) =>
-        p.destination.toLowerCase().includes(destinationCity)
-      )
-    : MOCK_PLACES;
-
-  const matchingPlaces = [...basePlaces].sort(
-    (a, b) =>
-      scorePlaceByPreferences(b, prefs) - scorePlaceByPreferences(a, prefs)
-  );
-
-  const weatherMatch = destinationCity
-    ? DEMO_SEASONAL_WEATHER.find((w) =>
-        w.destination.toLowerCase().includes(destinationCity)
-      )
-    : undefined;
 
   const styleTargetCount =
     prefs?.travelStyle === "Relaxed"
@@ -85,7 +76,7 @@ export function generateLocalAssistantReply(options: {
       ? 4
       : 3;
 
-  // Budget inquiry
+  // Budget inquiry (pure rule-based calculation on user's trip data)
   if (
     q.includes("budget") ||
     q.includes("cost") ||
@@ -97,9 +88,10 @@ export function generateLocalAssistantReply(options: {
         summary:
           "No active trip is selected yet. Create a trip in Trip Planner to get a tailored budget check.",
         bullets: [
-          "Tip: Set a realistic total budget and add catalog stops to auto-calculate estimated activity costs.",
+          "Set a total budget, trip length, and traveler count in Trip Planner to calculate per-day and per-person targets.",
+          "YatraMate tracks only the activity costs and expenses you record—verify official ticket fees and fares directly with operators.",
         ],
-        suggestedPlaces: [],
+        placeSearchRequest: null,
       };
     }
 
@@ -112,137 +104,114 @@ export function generateLocalAssistantReply(options: {
       summary: `Budget snapshot for ${trip.destination} (${trip.days} days, ${trip.travelers} travelers):`,
       bullets: [
         `Target budget: ${formatInr(trip.budget)} (${formatInr(perDay)}/day · ${formatInr(perPerson)}/traveler).`,
-        `Current planned itinerary stops total ${formatInr(plannedCost)}.`,
+        `Current planned itinerary stops total ${formatInr(plannedCost)} based on estimates saved in your trip.`,
         prefs
-          ? `Your saved preference is ${prefs.budgetPreference} tier — prioritizing ${
+          ? `Saved preference: ${prefs.budgetPreference} tier (${
               prefs.budgetPreference === "Budget"
-                ? "free/low-cost stops"
-                : "balanced value stops"
-            }.`
-          : "Set your budget preference in Profile to tailor recommendations.",
+                ? "prioritize public walks, heritage precincts, and locally verified low-cost stops"
+                : "keep a buffer for local transit, entry tickets, and meals"
+            }).`
+          : "Set your budget preference in Profile to tailor planning notes.",
         remaining >= 0
-          ? `Remaining buffer for stays, intercity transit, and meals: ${formatInr(remaining)}.`
-          : `Planned stops exceed target budget by ${formatInr(Math.abs(remaining))}. Consider trimming paid stops or adjusting budget in Budget Planner.`,
+          ? `Remaining budget headroom for stays, transit, meals, and unpriced stops: ${formatInr(remaining)}.`
+          : `Planned stop estimates exceed target budget by ${formatInr(Math.abs(remaining))}. Review expenses in Budget Planner or trim optional stops.`,
+        "Entry fees, transport fares, and availability are not fetched live here—verify prices on official attraction or booking portals.",
       ],
-      suggestedPlaces: matchingPlaces
-        .filter((p) =>
-          prefs?.budgetPreference === "Budget" ? p.estimatedCostInr <= 500 : true
-        )
-        .slice(0, 3),
+      placeSearchRequest: null,
     };
   }
 
-  // Weather / packing inquiry
+  // Weather / packing inquiry (general checklist + WeatherAPI check when in 3-day range)
   if (
     q.includes("pack") ||
     q.includes("weather") ||
     q.includes("season") ||
     q.includes("cloth")
   ) {
-    if (weatherMatch) {
-      return {
-        summary: `Seasonal packing guide for ${weatherMatch.destination} (Demo Reference — Best: ${weatherMatch.bestSeason}):`,
-        bullets: [
-          `Sample outlook: ${weatherMatch.avgTempRangeC} · ${weatherMatch.rainOutlook}.`,
-          ...weatherMatch.packingTips,
-          "Reminder: Always verify live local forecasts a few days before departure.",
-        ],
-        suggestedPlaces: [],
-      };
-    }
-    return {
-      summary: "General packing checklist for your upcoming trip:",
-      bullets: [
-        "Comfortable walking shoes, breathable daytime layers, and one warm evening layer.",
-        "Photo ID + offline copies of stay details, power bank, and refillable water bottle.",
-        "Check an official local weather forecast closer to your start date.",
-      ],
-      suggestedPlaces: [],
-    };
-  }
-
-  // Temple / darshan inquiry
-  if (q.includes("temple") || q.includes("darshan") || q.includes("aarti")) {
-    const temples = matchingPlaces.filter((p) => p.category === "temple");
-    const templeNotes = DEMO_TEMPLE_GUIDES.filter((t) =>
-      destinationCity
-        ? t.destination.toLowerCase().includes(destinationCity)
-        : true
-    ).slice(0, 2);
-
     return {
       summary: trip
-        ? `Temple & darshan planning tips for ${trip.destination} (Sample reference only — confirm timings locally):`
-        : "Temple & darshan planning reminders (Sample reference only):",
+        ? `General packing checklist for ${trip.destination}:`
+        : "General travel packing checklist:",
       bullets: [
-        ...templeNotes.map(
-          (t) => `${t.name}: ${t.sampleAartiTimes} · ${t.dressCode}`
-        ),
-        "Arrive 30–45 minutes early for evening aarti and keep small cash for footwear/locker counters.",
+        ...GENERAL_PACKING_ITEMS,
+        "WeatherAPI's free plan covers only a short 3-day forecast window. If your trip dates fall beyond that range, rely on this general checklist and re-check /weather 1–3 days before departure.",
       ],
-      suggestedPlaces:
-        temples.length > 0
-          ? temples
-          : MOCK_PLACES.filter((p) => p.category === "temple").slice(0, 3),
+      placeSearchRequest: null,
+      weatherCheckRequested: true,
     };
   }
 
-  // Food / dining inquiry
+  // Temple / darshan inquiry (never invent timings/aarti hours; query live Geoapify temples)
+  if (q.includes("temple") || q.includes("darshan") || q.includes("aarti")) {
+    return {
+      summary: trip
+        ? `Temple & darshan planning guidance for ${trip.destination}:`
+        : "Temple & darshan planning guidance:",
+      bullets: [
+        "Live darshan timings, aarti schedules, ticket rules, and queue availability are not stored in YatraMate—verify directly via the temple trust's official website, state tourism portal, or on-site notice board.",
+        "Dress modestly (covering shoulders and knees at most shrines) and carry small change or an organizer bag for footwear/mobile locker counters where phones are restricted.",
+        "OpenStreetMap entries fetched below provide mapped locations only; opening hours may say \"Not available\" when unmapped.",
+      ],
+      placeSearchRequest: {
+        category: "temple",
+        label: "Live Temples & Shrines (Geoapify / OpenStreetMap)",
+      },
+    };
+  }
+
+  // Food / dining inquiry (never show sample restaurants; query live Geoapify food places)
   if (
     q.includes("food") ||
     q.includes("eat") ||
     q.includes("dining") ||
     q.includes("meal")
   ) {
-    const foods = matchingPlaces.filter((p) => p.category === "food");
     return {
       summary: trip
-        ? `Food & dining suggestions for ${trip.destination}${
+        ? `Food & dining guidance for ${trip.destination}${
             prefs ? ` (${prefs.foodPreference})` : ""
           }:`
-        : "Popular local food stops in our sample catalog:",
+        : "Food & dining planning guidance:",
       bullets: [
         prefs && prefs.foodPreference !== "No Preference"
-          ? `Tailored to your ${prefs.foodPreference} preference — check Food & Dining Guide for vegetarian/dietary notes.`
-          : "Carry sealed drinking water and prefer busy spots with freshly prepared food.",
-        "Add a lunch or evening snack stop to your selected day using the buttons below.",
+          ? `Your saved preference is ${prefs.foodPreference}. Because OpenStreetMap entries frequently omit full menus or dietary tags, confirm vegetarian/vegan preparation and hours directly at the venue.`
+          : "Prefer busy spots with freshly prepared food, carry sealed drinking water, and confirm hours and prices locally.",
+        "Menu prices, hygiene ratings, and table availability are not provided—check directly with the restaurant or cafe.",
       ],
-      suggestedPlaces:
-        foods.length > 0
-          ? foods
-          : MOCK_PLACES.filter((p) => p.category === "food").slice(0, 3),
+      placeSearchRequest: {
+        category: "food",
+        label: "Live Food & Cafes (Geoapify / OpenStreetMap)",
+      },
     };
   }
 
-  // Default: Day itinerary suggestions tailored to TravelStyle + Interests
+  // Default: Day itinerary pacing guidance + live Geoapify place search
   const dayObj = trip?.itinerary.find((d) => d.dayNumber === options.dayNumber);
-  const existingIds = new Set(
-    (dayObj?.activities ?? []).map((a) => a.placeId).filter(Boolean)
-  );
-  const freshSuggestions = matchingPlaces
-    .filter((p) => !existingIds.has(p.id))
-    .slice(0, styleTargetCount);
+  const existingStopsCount = dayObj?.activities.length ?? 0;
+  const searchRequest = inferCategoryFromQueryAndPrefs(q, prefs);
 
   return {
     summary: trip
-      ? `Smart Day ${options.dayNumber} suggestions for ${trip.destination} (starting ${formatLocalDate(trip.startDate)}):`
-      : "Suggested highlights from the YatraMate catalog:",
+      ? `Day ${options.dayNumber} itinerary guidance for ${trip.destination} (starting ${formatLocalDate(trip.startDate)}):`
+      : "Rule-based itinerary pacing guidance:",
     bullets: [
       prefs
-        ? `Tailored to your ${prefs.travelStyle} pace (${styleTargetCount} stops target) and ${prefs.budgetPreference} budget preference${
+        ? `Your saved pace is ${prefs.travelStyle} (aim for ~${styleTargetCount} stops/day) with a ${prefs.budgetPreference} budget preference${
             prefs.interests.length > 0
-              ? ` · Interests: ${prefs.interests.join(", ")}`
+              ? ` and interests in ${prefs.interests.join(", ")}`
               : ""
           }.`
-        : "Set Travel Preferences in Profile to personalize suggestions.",
-      dayObj && dayObj.activities.length > 0
-        ? `Day ${options.dayNumber} currently has ${dayObj.activities.length} planned stop(s). Pair morning heritage/temples with an afternoon food or bazaar stop.`
-        : `Day ${options.dayNumber} is open — start with a morning stop, add a midday meal, and wrap up with an evening walk.`,
-      weatherMatch
-        ? `Best visiting window: ${weatherMatch.bestSeason} (${weatherMatch.avgTempRangeC} sample).`
-        : "Use Route Map or Explore's live OpenStreetMap search to discover stops in any city.",
+        : "Set Travel Preferences in Profile to tailor pacing and category suggestions.",
+      trip
+        ? existingStopsCount > 0
+          ? `Day ${options.dayNumber} currently has ${existingStopsCount} planned stop(s): ${dayObj?.activities
+              .slice(0, 3)
+              .map((a) => a.title)
+              .join(", ")}${existingStopsCount > 3 ? ", ..." : ""}.`
+          : `Day ${options.dayNumber} has no planned stops yet—pair morning sightseeing with a midday meal and an unhurried evening walk.`
+        : "Create or select a Context Trip to fetch live Geoapify places for that destination and add stops directly to your itinerary.",
+      "Check /weather for a live 3-day WeatherAPI forecast before locking outdoor stops.",
     ],
-    suggestedPlaces:
-      freshSuggestions.length > 0 ? freshSuggestions : matchingPlaces.slice(0, 3),
+    placeSearchRequest: searchRequest,
   };
 }

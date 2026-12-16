@@ -11,6 +11,8 @@ export interface OsmPlacesSearchSuccess {
 export interface OsmPlacesSearchFailure {
   ok: false;
   message: string;
+  reason?: string;
+  statusCode?: number;
 }
 
 export type OsmPlacesSearchResponse =
@@ -59,19 +61,22 @@ export async function fetchOsmPlacesClient(
         }
       | {
           ok: false;
+          reason?: string;
           message?: string;
         };
 
     if (!res.ok || !data.ok) {
       let msg =
         (!data.ok && data.message) ||
-        "Live OpenStreetMap search is temporarily unavailable. Check your connection and retry.";
+        "Live Geoapify / OpenStreetMap search is temporarily unavailable. Check your connection and retry.";
       if (options?.stripSampleCatalogNote) {
         msg = msg.replace(/\s*Showing sample catalog below\./i, "").trim();
       }
       return {
         ok: false,
         message: msg,
+        reason: !data.ok ? data.reason : undefined,
+        statusCode: res.status,
       };
     }
 
@@ -85,8 +90,9 @@ export async function fetchOsmPlacesClient(
   } catch {
     return {
       ok: false,
+      reason: "network",
       message:
-        "Could not reach the OpenStreetMap places service. Please retry in a moment.",
+        "Could not reach the Geoapify / OpenStreetMap places service. Please retry in a moment.",
     };
   }
 }

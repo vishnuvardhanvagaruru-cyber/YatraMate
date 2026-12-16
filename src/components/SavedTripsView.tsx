@@ -80,7 +80,7 @@ export function SavedTripsView() {
                   }`}
                 >
                   <Cloud className="h-3.5 w-3.5" />
-                  {syncMode === "cloud" ? "Cloud Synced" : "Local Demo Mode"}
+                  {syncMode === "cloud" ? "Cloud Synced" : "Local Browser Mode"}
                 </span>
               </div>
               <p className="mt-1 text-xs text-stone-500 sm:text-sm">
@@ -167,7 +167,7 @@ export function SavedTripsView() {
               <p className="text-xs text-stone-600 sm:text-sm">
                 {supabaseConfigured
                   ? "Sign in with your Supabase account to access and sync trips across devices."
-                  : "Supabase keys are not configured yet — you are viewing local browser demo trips."}
+                  : "Supabase auth is not configured here — trips created in this browser stay saved locally."}
               </p>
               <Link
                 href="/login"
@@ -193,16 +193,25 @@ export function SavedTripsView() {
               No saved trips yet
             </p>
             <p className="mt-1 text-sm text-stone-500">
-              Start a new trip plan or import any trips you created in Local Demo
-              Mode.
+              {syncMode === "cloud"
+                ? "Create a new trip or import any trips saved in this browser."
+                : "Create your first trip in the Trip Planner or explore live places around India."}
             </p>
-            <Link
-              href="/planner?mode=new"
-              className="mt-4 inline-flex min-h-10 items-center gap-2 rounded-xl bg-teal-700 px-4 py-2 text-sm font-semibold text-white hover:bg-teal-800"
-            >
-              <Plus className="h-4 w-4" />
-              Create First Trip
-            </Link>
+            <div className="mt-4 flex flex-wrap justify-center gap-3">
+              <Link
+                href="/planner?mode=new"
+                className="inline-flex min-h-10 items-center gap-2 rounded-xl bg-teal-700 px-4 py-2 text-sm font-semibold text-white hover:bg-teal-800"
+              >
+                <Plus className="h-4 w-4" />
+                Create a Trip
+              </Link>
+              <Link
+                href="/explore"
+                className="inline-flex min-h-10 items-center gap-2 rounded-xl border border-stone-300 bg-white px-4 py-2 text-sm font-semibold text-stone-800 hover:bg-stone-50"
+              >
+                Explore Places
+              </Link>
+            </div>
           </section>
         ) : (
           <section className="grid gap-4 md:grid-cols-2">

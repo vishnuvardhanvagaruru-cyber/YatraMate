@@ -1,4 +1,3 @@
-import { INITIAL_MOCK_TRIPS } from "@/data/mockData";
 import { DEFAULT_USER_PROFILE } from "@/lib/cloudProfile";
 import { validateAndNormalizeTrip } from "@/lib/validation";
 import type {
@@ -25,8 +24,7 @@ const IMPORTED_MAP_PREFIX = "yatramate_v2_imported_";
 const IMPORTED_EXTRAS_MAP_PREFIX = "yatramate_v2_imported_extras_";
 const STORAGE_EVENT = "yatramate-storage-change";
 
-const DEFAULT_SAVED_PLACE_IDS = ["place-amber-fort", "place-lmb-johari"];
-const DEFAULT_SAFETY_CHECKLIST_IDS = ["chk-id"];
+const EMPTY_TRIPS: Trip[] = [];
 const EMPTY_EXPENSES: CustomExpense[] = [];
 const EMPTY_STRING_ARRAY: string[] = [];
 const EMPTY_PERSONAL_CONTACTS: PersonalSafetyContact[] = [];
@@ -42,10 +40,10 @@ export const DEFAULT_LOCAL_TRAVEL_PREFERENCES: LocalTravelPreferences = {
 };
 
 let cachedTripsRaw: string | null | undefined;
-let cachedTripsValue: Trip[] = INITIAL_MOCK_TRIPS;
+let cachedTripsValue: Trip[] = EMPTY_TRIPS;
 
 let cachedSavedRaw: string | null | undefined;
-let cachedSavedValue: string[] = DEFAULT_SAVED_PLACE_IDS;
+let cachedSavedValue: string[] = EMPTY_STRING_ARRAY;
 
 let cachedProfileRaw: string | null | undefined;
 let cachedProfileValue: UserProfile = DEFAULT_USER_PROFILE;
@@ -60,7 +58,7 @@ let cachedDismissedRaw: string | null | undefined;
 let cachedDismissedValue: string[] = EMPTY_STRING_ARRAY;
 
 let cachedChecklistRaw: string | null | undefined;
-let cachedChecklistValue: string[] = DEFAULT_SAFETY_CHECKLIST_IDS;
+let cachedChecklistValue: string[] = EMPTY_STRING_ARRAY;
 
 let cachedPersonalContactsRaw: string | null | undefined;
 let cachedPersonalContactsValue: PersonalSafetyContact[] = EMPTY_PERSONAL_CONTACTS;
@@ -91,11 +89,11 @@ export function subscribeToStorage(callback: () => void): () => void {
 }
 
 export function getServerTripsSnapshot(): Trip[] {
-  return INITIAL_MOCK_TRIPS;
+  return EMPTY_TRIPS;
 }
 
 export function getServerSavedPlaceIdsSnapshot(): string[] {
-  return DEFAULT_SAVED_PLACE_IDS;
+  return EMPTY_STRING_ARRAY;
 }
 
 export function getServerProfileSnapshot(): UserProfile {
@@ -115,7 +113,7 @@ export function getServerDismissedNotificationsSnapshot(): string[] {
 }
 
 export function getServerSafetyChecklistSnapshot(): string[] {
-  return DEFAULT_SAFETY_CHECKLIST_IDS;
+  return EMPTY_STRING_ARRAY;
 }
 
 export function getServerPersonalSafetyContactsSnapshot(): PersonalSafetyContact[] {
@@ -132,7 +130,7 @@ export function getServerUserGuideContactsSnapshot(): UserGuideContact[] {
 
 export function loadTrips(): Trip[] {
   if (typeof window === "undefined") {
-    return INITIAL_MOCK_TRIPS;
+    return EMPTY_TRIPS;
   }
 
   try {
@@ -143,15 +141,14 @@ export function loadTrips(): Trip[] {
     cachedTripsRaw = raw;
 
     if (!raw) {
-      cachedTripsValue = INITIAL_MOCK_TRIPS;
+      cachedTripsValue = EMPTY_TRIPS;
       return cachedTripsValue;
     }
     const parsed = JSON.parse(raw) as Trip[];
-    cachedTripsValue =
-      Array.isArray(parsed) && parsed.length > 0 ? parsed : INITIAL_MOCK_TRIPS;
+    cachedTripsValue = Array.isArray(parsed) ? parsed : EMPTY_TRIPS;
     return cachedTripsValue;
   } catch {
-    return INITIAL_MOCK_TRIPS;
+    return EMPTY_TRIPS;
   }
 }
 
@@ -216,7 +213,7 @@ export function deleteLocalTrip(existingTrips: Trip[], tripId: string): Trip[] {
 
 export function loadSavedPlaceIds(): string[] {
   if (typeof window === "undefined") {
-    return DEFAULT_SAVED_PLACE_IDS;
+    return EMPTY_STRING_ARRAY;
   }
   try {
     const raw = window.localStorage.getItem(SAVED_PLACES_STORAGE_KEY);
@@ -226,14 +223,14 @@ export function loadSavedPlaceIds(): string[] {
     cachedSavedRaw = raw;
 
     if (!raw) {
-      cachedSavedValue = DEFAULT_SAVED_PLACE_IDS;
+      cachedSavedValue = EMPTY_STRING_ARRAY;
       return cachedSavedValue;
     }
     const parsed = JSON.parse(raw) as string[];
-    cachedSavedValue = Array.isArray(parsed) ? parsed : DEFAULT_SAVED_PLACE_IDS;
+    cachedSavedValue = Array.isArray(parsed) ? parsed : EMPTY_STRING_ARRAY;
     return cachedSavedValue;
   } catch {
-    return DEFAULT_SAVED_PLACE_IDS;
+    return EMPTY_STRING_ARRAY;
   }
 }
 
@@ -539,22 +536,20 @@ export function persistDismissedNotificationIds(ids: string[]): void {
 }
 
 export function loadSafetyChecklistIds(): string[] {
-  if (typeof window === "undefined") return DEFAULT_SAFETY_CHECKLIST_IDS;
+  if (typeof window === "undefined") return EMPTY_STRING_ARRAY;
   try {
     const raw = window.localStorage.getItem(SAFETY_CHECKLIST_STORAGE_KEY);
     if (raw === cachedChecklistRaw) return cachedChecklistValue;
     cachedChecklistRaw = raw;
     if (!raw) {
-      cachedChecklistValue = DEFAULT_SAFETY_CHECKLIST_IDS;
+      cachedChecklistValue = EMPTY_STRING_ARRAY;
       return cachedChecklistValue;
     }
     const parsed = JSON.parse(raw) as string[];
-    cachedChecklistValue = Array.isArray(parsed)
-      ? parsed
-      : DEFAULT_SAFETY_CHECKLIST_IDS;
+    cachedChecklistValue = Array.isArray(parsed) ? parsed : EMPTY_STRING_ARRAY;
     return cachedChecklistValue;
   } catch {
-    return DEFAULT_SAFETY_CHECKLIST_IDS;
+    return EMPTY_STRING_ARRAY;
   }
 }
 
@@ -676,9 +671,9 @@ export function resetDemoData(): { trips: Trip[]; savedPlaceIds: string[] } {
   if (typeof window !== "undefined") {
     try {
       cachedTripsRaw = null;
-      cachedTripsValue = INITIAL_MOCK_TRIPS;
+      cachedTripsValue = EMPTY_TRIPS;
       cachedSavedRaw = null;
-      cachedSavedValue = DEFAULT_SAVED_PLACE_IDS;
+      cachedSavedValue = EMPTY_STRING_ARRAY;
       cachedProfileRaw = null;
       cachedProfileValue = DEFAULT_USER_PROFILE;
       window.localStorage.removeItem(TRIPS_STORAGE_KEY);
@@ -690,7 +685,7 @@ export function resetDemoData(): { trips: Trip[]; savedPlaceIds: string[] } {
     }
   }
   return {
-    trips: INITIAL_MOCK_TRIPS,
-    savedPlaceIds: DEFAULT_SAVED_PLACE_IDS,
+    trips: EMPTY_TRIPS,
+    savedPlaceIds: EMPTY_STRING_ARRAY,
   };
 }

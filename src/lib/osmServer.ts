@@ -51,6 +51,15 @@ export interface GeocodeResult {
 }
 
 const cache = new Map<string, CacheEntry<unknown>>();
+const inflightGeocode = new Map<string, Promise<GeocodeResult | null>>();
+const inflightPlaces = new Map<
+  string,
+  Promise<{
+    cityDisplayName: string;
+    places: Place[];
+    retrievedAt: string;
+  }>
+>();
 let lastNominatimCallAt = 0;
 let nominatimQueue: Promise<void> = Promise.resolve();
 let lastPhotonCallAt = 0;
@@ -58,13 +67,17 @@ let photonQueue: Promise<void> = Promise.resolve();
 let geoapifyCountDate = "";
 let geoapifyDailyRequests = 0;
 
-function checkAndIncrementGeoapifyDailyCounter(): boolean {
+function hasReachedGeoapifyDailyCap(): boolean {
   const todayUtc = new Date().toISOString().slice(0, 10);
   if (geoapifyCountDate !== todayUtc) {
     geoapifyCountDate = todayUtc;
     geoapifyDailyRequests = 0;
   }
-  if (geoapifyDailyRequests >= GEOAPIFY_DAILY_SAFE_CAP) {
+  return geoapifyDailyRequests >= GEOAPIFY_DAILY_SAFE_CAP;
+}
+
+function checkAndIncrementGeoapifyDailyCounter(): boolean {
+  if (hasReachedGeoapifyDailyCap()) {
     return false;
   }
   geoapifyDailyRequests += 1;
@@ -404,7 +417,7 @@ function buildTransliterationFallback(queryText: string): string | null {
 export async function geocodeQueryWithOsm(
   query: string
 ): Promise<GeocodeResult | null> {
-  const trimmed = query.trim();
+  const trimmed = query.trim().replace(/\s+/g, " ");
   const normalized = trimmed.toLowerCase();
   if (normalized.length < 2) return null;
 
@@ -414,72 +427,86 @@ export async function geocodeQueryWithOsm(
     return cached;
   }
 
-  let nominatimError: OsmServiceError | null = null;
-  let primary: GeocodeResult | null = null;
-
-  try {
-    primary = await requestNominatimOnce(trimmed);
-  } catch (err) {
-    nominatimError =
-      err instanceof OsmServiceError
-        ? err
-        : new OsmServiceError(
-            "network",
-            503,
-            "OpenStreetMap Nominatim failed before returning a response."
-          );
+  const existingInflight = inflightGeocode.get(cacheKey);
+  if (existingInflight) {
+    return existingInflight;
   }
 
-  if (primary) {
-    setCached(cacheKey, primary);
-    return primary;
-  }
+  const runPromise = (async (): Promise<GeocodeResult | null> => {
+    let nominatimError: OsmServiceError | null = null;
+    let primary: GeocodeResult | null = null;
 
-  // Only when Nominatim cleanly returned [] (no match), check sh->s Romanization
-  // on the place name (e.g. Dashashwamedh -> Dasaswamedh in OSM India).
-  if (!nominatimError) {
-    const altQuery = buildTransliterationFallback(trimmed);
-    if (altQuery) {
-      const altCacheKey = `geo:${altQuery.toLowerCase()}`;
-      const altCached = getCached<GeocodeResult | null>(altCacheKey);
-      if (altCached !== null) {
-        setCached(cacheKey, altCached);
-        return altCached;
-      }
+    try {
+      primary = await requestNominatimOnce(trimmed);
+    } catch (err) {
+      nominatimError =
+        err instanceof OsmServiceError
+          ? err
+          : new OsmServiceError(
+              "network",
+              503,
+              "OpenStreetMap Nominatim failed before returning a response."
+            );
+    }
 
-      try {
-        const altResult = await requestNominatimOnce(altQuery);
-        if (altResult) {
-          setCached(altCacheKey, altResult);
-          setCached(cacheKey, altResult);
-          return altResult;
+    if (primary) {
+      setCached(cacheKey, primary);
+      return primary;
+    }
+
+    // Only when Nominatim cleanly returned [] (no match), check sh->s Romanization
+    // on the place name (e.g. Dashashwamedh -> Dasaswamedh in OSM India).
+    if (!nominatimError) {
+      const altQuery = buildTransliterationFallback(trimmed);
+      if (altQuery) {
+        const altCacheKey = `geo:${altQuery.toLowerCase()}`;
+        const altCached = getCached<GeocodeResult | null>(altCacheKey);
+        if (altCached !== null) {
+          setCached(cacheKey, altCached);
+          return altCached;
         }
-      } catch (err) {
-        nominatimError =
-          err instanceof OsmServiceError
-            ? err
-            : new OsmServiceError(
-                "network",
-                503,
-                "OpenStreetMap Nominatim failed on transliteration retry."
-              );
+
+        try {
+          const altResult = await requestNominatimOnce(altQuery);
+          if (altResult) {
+            setCached(altCacheKey, altResult);
+            setCached(cacheKey, altResult);
+            return altResult;
+          }
+        } catch (err) {
+          nominatimError =
+            err instanceof OsmServiceError
+              ? err
+              : new OsmServiceError(
+                  "network",
+                  503,
+                  "OpenStreetMap Nominatim failed on transliteration retry."
+                );
+        }
       }
+
+      return null;
     }
 
-    return null;
-  }
+    // Sequential fallback to Komoot Photon (OSM-backed) ONLY when Nominatim erred
+    // (timeout, rate limit, HTTP, or network failure). Never run in parallel.
+    try {
+      const photonResult = await requestPhotonOnce(trimmed);
+      if (photonResult) {
+        setCached(cacheKey, photonResult);
+        return photonResult;
+      }
+      return null;
+    } catch {
+      throw nominatimError;
+    }
+  })();
 
-  // Sequential fallback to Komoot Photon (OSM-backed) ONLY when Nominatim erred
-  // (timeout, rate limit, HTTP, or network failure). Never run in parallel.
+  inflightGeocode.set(cacheKey, runPromise);
   try {
-    const photonResult = await requestPhotonOnce(trimmed);
-    if (photonResult) {
-      setCached(cacheKey, photonResult);
-      return photonResult;
-    }
-    return null;
-  } catch {
-    throw nominatimError;
+    return await runPromise;
+  } finally {
+    inflightGeocode.delete(cacheKey);
   }
 }
 
@@ -614,7 +641,8 @@ export async function searchPlacesWithOsm(
     );
   }
 
-  const normalizedCity = city.trim().toLowerCase();
+  const cleanedCity = city.trim().replace(/\s+/g, " ");
+  const normalizedCity = cleanedCity.toLowerCase();
   const cacheKey = `places:geoapify:${normalizedCity}:${category}`;
   const cached = getCached<{
     cityDisplayName: string;
@@ -628,22 +656,40 @@ export async function searchPlacesWithOsm(
     };
   }
 
-  const geo = await geocodeQueryWithOsm(city);
-  if (!geo) {
-    throw new OsmServiceError(
-      "no_results",
-      404,
-      `Could not locate "${city.trim()}" via OpenStreetMap geocoding.`
-    );
+  const existingInflight = inflightPlaces.get(cacheKey);
+  if (existingInflight) {
+    const shared = await existingInflight;
+    return {
+      ...shared,
+      cached: true,
+    };
   }
 
-  if (!checkAndIncrementGeoapifyDailyCounter()) {
+  if (hasReachedGeoapifyDailyCap()) {
     throw new OsmServiceError(
       "quota_exceeded",
       429,
       "Daily Geoapify free-plan request safety cap reached. Try cached results or wait until tomorrow."
     );
   }
+
+  const work = (async () => {
+    const geo = await geocodeQueryWithOsm(cleanedCity);
+    if (!geo) {
+      throw new OsmServiceError(
+        "no_results",
+        404,
+        `Could not locate "${cleanedCity}" via OpenStreetMap geocoding.`
+      );
+    }
+
+    if (!checkAndIncrementGeoapifyDailyCounter()) {
+      throw new OsmServiceError(
+        "quota_exceeded",
+        429,
+        "Daily Geoapify free-plan request safety cap reached. Try cached results or wait until tomorrow."
+      );
+    }
 
   const categoriesParam = getGeoapifyCategories(category);
   const filterParam = `circle:${geo.lng},${geo.lat},5000`;
@@ -784,7 +830,7 @@ export async function searchPlacesWithOsm(
         ? `geoapify-${props.place_id}`
         : `geoapify-${lat.toFixed(5)}-${lng.toFixed(5)}`,
       name,
-      destination: city.trim(),
+      destination: cleanedCity,
       category: inferredCategory,
       description:
         detailBits.length > 0
@@ -793,7 +839,7 @@ export async function searchPlacesWithOsm(
       estimatedCostInr: 0,
       priceNote: "Check locally (OSM)",
       bestSeason: "Check locally",
-      address: buildGeoapifyAddress(props, city.trim()),
+      address: buildGeoapifyAddress(props, cleanedCity),
       durationLabel: "Flexible",
       coordinates: { lat, lng },
       source: "osm",
@@ -811,15 +857,24 @@ export async function searchPlacesWithOsm(
     }
   }
 
-  const retrievedAt = new Date().toISOString();
-  const output = {
-    cityDisplayName: geo.displayName,
-    places,
-    retrievedAt,
-  };
-  setCached(cacheKey, output);
-  return {
-    ...output,
-    cached: false,
-  };
+    const retrievedAt = new Date().toISOString();
+    const output = {
+      cityDisplayName: geo.displayName,
+      places,
+      retrievedAt,
+    };
+    setCached(cacheKey, output);
+    return output;
+  })();
+
+  inflightPlaces.set(cacheKey, work);
+  try {
+    const result = await work;
+    return {
+      ...result,
+      cached: false,
+    };
+  } finally {
+    inflightPlaces.delete(cacheKey);
+  }
 }

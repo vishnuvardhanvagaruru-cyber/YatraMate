@@ -1,19 +1,42 @@
 import { NextResponse } from "next/server";
 import {
+  checkPerProcessRateLimit,
+  getClientRateLimitKey,
+  sanitizeSearchInput,
+} from "@/lib/rateLimitServer";
+import {
   fetchLiveWeatherForecast,
   WeatherServiceError,
 } from "@/lib/weatherServer";
 
 export async function GET(request: Request) {
-  const { searchParams } = new URL(request.url);
-  const query = (searchParams.get("q") ?? "").trim();
+  const rate = checkPerProcessRateLimit(
+    getClientRateLimitKey(request, "weather"),
+    { maxRequests: 20, windowMs: 60_000 }
+  );
+  if (!rate.allowed) {
+    return NextResponse.json(
+      {
+        ok: false,
+        reason: "quota_exceeded",
+        message: "Too many weather requests in a short period. Please wait a moment and retry.",
+      },
+      {
+        status: 429,
+        headers: { "Retry-After": String(rate.retryAfterSeconds) },
+      }
+    );
+  }
 
-  if (query.length < 2 || query.length > 120) {
+  const { searchParams } = new URL(request.url);
+  const query = sanitizeSearchInput(searchParams.get("q") ?? "", 120);
+
+  if (!query) {
     return NextResponse.json(
       {
         ok: false,
         reason: "invalid_query",
-        message: "Enter between 2 and 120 characters for a destination.",
+        message: "Enter between 2 and 120 valid characters for a destination.",
       },
       { status: 400 }
     );

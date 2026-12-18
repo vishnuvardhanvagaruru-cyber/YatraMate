@@ -1,5 +1,10 @@
 import { NextResponse } from "next/server";
 import { OsmServiceError, searchPlacesWithOsm } from "@/lib/osmServer";
+import {
+  checkPerProcessRateLimit,
+  getClientRateLimitKey,
+  sanitizeSearchInput,
+} from "@/lib/rateLimitServer";
 import type { PlaceCategory } from "@/types/travel";
 
 const ALLOWED_CATEGORIES = new Set<PlaceCategory | "all">([
@@ -13,19 +18,37 @@ const ALLOWED_CATEGORIES = new Set<PlaceCategory | "all">([
 ]);
 
 export async function GET(request: Request) {
+  const rate = checkPerProcessRateLimit(
+    getClientRateLimitKey(request, "places"),
+    { maxRequests: 20, windowMs: 60_000 }
+  );
+  if (!rate.allowed) {
+    return NextResponse.json(
+      {
+        ok: false,
+        reason: "rate_limit",
+        message: "Too many place searches in a short period. Please wait a moment and retry.",
+      },
+      {
+        status: 429,
+        headers: { "Retry-After": String(rate.retryAfterSeconds) },
+      }
+    );
+  }
+
   const { searchParams } = new URL(request.url);
-  const city = (searchParams.get("city") ?? "").trim();
+  const city = sanitizeSearchInput(searchParams.get("city") ?? "", 80);
   const rawCategory = (searchParams.get("category") ?? "all") as
     | PlaceCategory
     | "all";
   const category = ALLOWED_CATEGORIES.has(rawCategory) ? rawCategory : "all";
 
-  if (city.length < 2 || city.length > 80) {
+  if (!city) {
     return NextResponse.json(
       {
         ok: false,
         reason: "invalid_query",
-        message: "Enter a city or destination (at least 2 characters) to search places.",
+        message: "Enter a city or destination (2–80 characters) to search places.",
       },
       { status: 400 }
     );

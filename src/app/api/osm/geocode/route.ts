@@ -1,16 +1,39 @@
 import { NextResponse } from "next/server";
 import { geocodeQueryWithOsm, OsmServiceError } from "@/lib/osmServer";
+import {
+  checkPerProcessRateLimit,
+  getClientRateLimitKey,
+  sanitizeSearchInput,
+} from "@/lib/rateLimitServer";
 
 export async function GET(request: Request) {
-  const { searchParams } = new URL(request.url);
-  const query = (searchParams.get("q") ?? "").trim();
+  const rate = checkPerProcessRateLimit(
+    getClientRateLimitKey(request, "geocode"),
+    { maxRequests: 25, windowMs: 60_000 }
+  );
+  if (!rate.allowed) {
+    return NextResponse.json(
+      {
+        ok: false,
+        reason: "rate_limit",
+        message: "Too many map lookup requests. Please wait a moment and retry.",
+      },
+      {
+        status: 429,
+        headers: { "Retry-After": String(rate.retryAfterSeconds) },
+      }
+    );
+  }
 
-  if (query.length < 2 || query.length > 120) {
+  const { searchParams } = new URL(request.url);
+  const query = sanitizeSearchInput(searchParams.get("q") ?? "", 120);
+
+  if (!query) {
     return NextResponse.json(
       {
         ok: false,
         reason: "invalid_query",
-        message: "Enter between 2 and 120 characters to locate a place.",
+        message: "Enter between 2 and 120 valid characters to locate a place.",
       },
       { status: 400 }
     );

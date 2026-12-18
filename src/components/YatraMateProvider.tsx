@@ -336,8 +336,8 @@ export function YatraMateProvider({ children }: { children: React.ReactNode }) {
 
       try {
         const [tripsRes, savedRes, profileRes, extrasRes] = await Promise.all([
-          fetchCloudTrips(supabase),
-          fetchCloudSavedPlaceIds(supabase),
+          fetchCloudTrips(supabase, activeUser.id),
+          fetchCloudSavedPlaceIds(supabase, activeUser.id),
           fetchCloudProfile(supabase, activeUser.id),
           fetchAllCloudExtras(supabase, activeUser.id),
         ]);
@@ -553,7 +553,7 @@ export function YatraMateProvider({ children }: { children: React.ReactNode }) {
         return result;
       }
 
-      const result = await updateCloudTrip(supabase, trip);
+      const result = await updateCloudTrip(supabase, user.id, trip);
       if (result.ok && result.trip) {
         setCloudTrips((prev) =>
           prev.map((item) => (item.id === result.trip!.id ? result.trip! : item))
@@ -577,7 +577,7 @@ export function YatraMateProvider({ children }: { children: React.ReactNode }) {
         return { ok: true, message: "Removed trip from Local Demo Mode." };
       }
 
-      const res = await deleteCloudTrip(supabase, tripId);
+      const res = await deleteCloudTrip(supabase, user.id, tripId);
       if (res.ok) {
         setCloudTrips((prev) => prev.filter((t) => t.id !== tripId));
         if (extraCloudTablesReady) {

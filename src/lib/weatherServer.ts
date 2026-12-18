@@ -59,6 +59,10 @@ interface CachedWeatherEntry {
 }
 
 const weatherCache = new Map<string, CachedWeatherEntry>();
+const inflightWeather = new Map<
+  string,
+  Promise<Omit<LiveWeatherReport, "cached">>
+>();
 
 function getCachedWeather(
   key: string
@@ -141,7 +145,7 @@ export async function fetchLiveWeatherForecast(
     );
   }
 
-  const trimmed = query.trim();
+  const trimmed = query.trim().replace(/\s+/g, " ");
   if (trimmed.length < 2 || trimmed.length > 120) {
     throw new WeatherServiceError(
       "invalid_query",
@@ -158,6 +162,17 @@ export async function fetchLiveWeatherForecast(
       cached: true,
     };
   }
+
+  const existingInflight = inflightWeather.get(cacheKey);
+  if (existingInflight) {
+    const shared = await existingInflight;
+    return {
+      ...shared,
+      cached: true,
+    };
+  }
+
+  const work = (async (): Promise<Omit<LiveWeatherReport, "cached">> => {
 
   // Free plan supports up to 3 days on forecast.json.
   // Never log this URL or interpolate apiKey into error strings.
@@ -275,9 +290,18 @@ export async function fetchLiveWeatherForecast(
     retrievedAt,
   };
 
-  setCachedWeather(cacheKey, report);
-  return {
-    ...report,
-    cached: false,
-  };
+    setCachedWeather(cacheKey, report);
+    return report;
+  })();
+
+  inflightWeather.set(cacheKey, work);
+  try {
+    const report = await work;
+    return {
+      ...report,
+      cached: false,
+    };
+  } finally {
+    inflightWeather.delete(cacheKey);
+  }
 }

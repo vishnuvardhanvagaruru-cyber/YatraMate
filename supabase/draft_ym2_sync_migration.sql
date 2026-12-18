@@ -370,7 +370,7 @@ create policy "ym2_guide_contacts_delete_own"
 -- ----------------------------------------------------------------------------
 create table if not exists public.ym2_safety_state (
   user_id uuid primary key references auth.users (id) on delete cascade,
-  checklist_ids text[] not null default '{"chk-id"}'
+  checklist_ids text[] not null default '{}'
     check (cardinality(checklist_ids) <= 30),
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()

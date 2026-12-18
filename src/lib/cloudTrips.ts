@@ -85,11 +85,13 @@ export async function ensureYm2Profile(
 }
 
 export async function fetchCloudTrips(
-  supabase: SupabaseClient
+  supabase: SupabaseClient,
+  userId: string
 ): Promise<{ trips: Trip[]; error?: string }> {
   const { data, error } = await supabase
     .from("ym2_trips")
     .select("*")
+    .eq("user_id", userId)
     .order("updated_at", { ascending: false });
 
   if (error) {
@@ -155,6 +157,7 @@ export async function insertCloudTrip(
  */
 export async function updateCloudTrip(
   supabase: SupabaseClient,
+  userId: string,
   trip: Trip
 ): Promise<SaveCloudTripResult> {
   const validation = validateAndNormalizeTrip(trip);
@@ -178,6 +181,7 @@ export async function updateCloudTrip(
       itinerary: normalized.itinerary,
     })
     .eq("id", normalized.id)
+    .eq("user_id", userId)
     .eq("version", expectedVersion)
     .select("*")
     .maybeSingle();
@@ -195,6 +199,7 @@ export async function updateCloudTrip(
       .from("ym2_trips")
       .select("*")
       .eq("id", normalized.id)
+      .eq("user_id", userId)
       .maybeSingle();
 
     if (latestRow) {
@@ -224,9 +229,14 @@ export async function updateCloudTrip(
 
 export async function deleteCloudTrip(
   supabase: SupabaseClient,
+  userId: string,
   tripId: string
 ): Promise<{ ok: boolean; message: string }> {
-  const { error } = await supabase.from("ym2_trips").delete().eq("id", tripId);
+  const { error } = await supabase
+    .from("ym2_trips")
+    .delete()
+    .eq("id", tripId)
+    .eq("user_id", userId);
   if (error) {
     return { ok: false, message: error.message };
   }
@@ -234,11 +244,13 @@ export async function deleteCloudTrip(
 }
 
 export async function fetchCloudSavedPlaceIds(
-  supabase: SupabaseClient
+  supabase: SupabaseClient,
+  userId: string
 ): Promise<{ placeIds: string[]; error?: string }> {
   const { data, error } = await supabase
     .from("ym2_saved_places")
-    .select("place_id");
+    .select("place_id")
+    .eq("user_id", userId);
 
   if (error) {
     return { placeIds: [], error: error.message };
@@ -290,7 +302,8 @@ export async function importLocalTripsToCloud(
 ): Promise<ImportLocalTripsResult> {
   const { data: existingRows, error: fetchError } = await supabase
     .from("ym2_trips")
-    .select("id");
+    .select("id")
+    .eq("user_id", userId);
 
   if (fetchError) {
     return {

@@ -188,7 +188,8 @@ export function generateLocalAssistantReply(options: {
   // Default: Day itinerary pacing guidance + live Geoapify place search
   const dayObj = trip?.itinerary.find((d) => d.dayNumber === options.dayNumber);
   const existingStopsCount = dayObj?.activities.length ?? 0;
-  const searchRequest = inferCategoryFromQueryAndPrefs(q, prefs);
+  const asksForPlaces = /\b(places?|visits?|visiting|stops?|sightseeing|itinerar(?:y|ies)|attractions?|sights?|forts?|hotels?|stays?|markets?|transport)\b/.test(q);
+  const searchRequest = asksForPlaces ? inferCategoryFromQueryAndPrefs(q, prefs) : null;
 
   return {
     summary: trip

@@ -1,7 +1,10 @@
 "use client";
 
 import Link from "next/link";
-import { useMemo, useState } from "react";
+import {
+  useCallback, useEffect, useMemo, useRef, useState,
+  type SetStateAction,
+} from "react";
 import {
   AlertCircle,
   Bookmark,
@@ -16,10 +19,14 @@ import {
   MapPin,
   Navigation,
   RefreshCw,
+  Plus,
+  Square,
+  Trash2,
   Send,
   Sparkles,
 } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
+import { AssistantMessage } from "@/components/AssistantMessage";
 import { useYatraMate } from "@/components/YatraMateProvider";
 import { CATEGORY_META } from "@/data/mockData";
 import {
@@ -38,6 +45,13 @@ import {
 import { addPlaceToTripDay, isPlaceInDay } from "@/lib/trips";
 import type { LiveWeatherReport, WeatherErrorReason } from "@/lib/weatherServer";
 import type { Place, PlaceCategory } from "@/types/travel";
+import {
+  assistantThreadsKey,
+  loadAssistantThreads,
+  readAssistantStream,
+  saveAssistantThreads,
+  type StoredAssistantThread,
+} from "@/lib/assistantThreads";
 
 interface TurnPlaceSearchState {
   city: string;
@@ -68,8 +82,56 @@ interface ChatTurn {
   id: string;
   prompt: string;
   reply: AssistantReply;
+  answerStatus: "loading" | "success" | "error" | "stopped";
+  answerError?: string;
   placeSearch: TurnPlaceSearchState | null;
   weatherSearch: TurnWeatherState | null;
+}
+
+interface AssistantHistoryMessage {
+  role: "user" | "assistant";
+  content: string;
+}
+
+interface AssistantApiResult {
+  ok: boolean;
+  answer?: string;
+  reason?: string;
+  message?: string;
+}
+
+interface ChatThread {
+  id: string;
+  title: string;
+  updatedAt: number;
+  turns: ChatTurn[];
+}
+
+function newChatId(): string {
+  return globalThis.crypto?.randomUUID?.() ?? `chat-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+}
+
+function newChatThread(): ChatThread {
+  return {
+    id: newChatId(),
+    title: "New chat",
+    updatedAt: Date.now(),
+    turns: [],
+  };
+}
+
+function restoreThread(thread: StoredAssistantThread): ChatThread {
+  return {
+    ...thread,
+    turns: thread.turns.slice().reverse().map((turn) => ({
+      id: turn.id,
+      prompt: turn.prompt,
+      reply: { summary: turn.answer, bullets: [], placeSearchRequest: null },
+      answerStatus: "success",
+      placeSearch: null,
+      weatherSearch: null,
+    })),
+  };
 }
 
 const QUICK_PROMPTS = [
@@ -81,6 +143,12 @@ const QUICK_PROMPTS = [
 ];
 
 export function AssistantView() {
+  const { user, authLoading } = useYatraMate();
+  const storageKey = authLoading ? null : assistantThreadsKey(user?.id);
+  return <AssistantWorkspace key={storageKey ?? "auth-loading"} storageKey={storageKey} />;
+}
+
+function AssistantWorkspace({ storageKey }: { storageKey: string | null }) {
   const {
     trips,
     savedPlaceIds,
@@ -93,7 +161,63 @@ export function AssistantView() {
   const [selectedDay, setSelectedDay] = useState(1);
   const [fallbackCity, setFallbackCity] = useState("");
   const [prompt, setPrompt] = useState("");
-  const [turns, setTurns] = useState<ChatTurn[]>([]);
+  const [threads, setThreads] = useState<ChatThread[]>([
+    { id: "draft", title: "New chat", updatedAt: 0, turns: [] },
+  ]);
+  const [activeThreadId, setActiveThreadId] = useState("draft");
+  const [historyLoaded, setHistoryLoaded] = useState(false);
+  const [deleteThreadId, setDeleteThreadId] = useState<string | null>(null);
+  const [storageWarning, setStorageWarning] = useState(false);
+  const abortRef = useRef<AbortController | null>(null);
+  const composerRef = useRef<HTMLElement | null>(null);
+  const turns = threads.find((thread) => thread.id === activeThreadId)?.turns ?? [];
+  const setTurns = useCallback((update: SetStateAction<ChatTurn[]>) => {
+    setThreads((previous) => previous.map((thread) => {
+      if (thread.id !== activeThreadId) return thread;
+      const next = typeof update === "function" ? update(thread.turns) : update;
+      const changed = next.length !== thread.turns.length ||
+        next.some((turn, index) => turn.answerStatus !== thread.turns[index]?.answerStatus);
+      return {
+        ...thread,
+        turns: next,
+        title: thread.turns.length ? thread.title : (next[0]?.prompt.slice(0, 60) || "New chat"),
+        updatedAt: changed ? Date.now() : thread.updatedAt,
+      };
+    }));
+  }, [activeThreadId]);
+
+  const storedThreadsJson = useMemo(() => JSON.stringify(
+    threads.flatMap((thread): StoredAssistantThread[] => {
+      const completed = thread.turns.slice().reverse()
+        .filter((turn) => (turn.answerStatus === "success" || turn.answerStatus === "stopped") && turn.reply.summary)
+        .map((turn) => ({ id: turn.id, prompt: turn.prompt, answer: turn.reply.summary }));
+      return completed.length ? [{ ...thread, turns: completed }] : [];
+    })
+  ), [threads]);
+  useEffect(() => {
+    if (!storageKey) return;
+    const hydration = window.setTimeout(() => {
+      const saved = loadAssistantThreads(storageKey).map(restoreThread);
+      if (saved.length) {
+        setThreads(saved);
+        setActiveThreadId(saved[0].id);
+      }
+      setHistoryLoaded(true);
+    }, 0);
+    return () => window.clearTimeout(hydration);
+  }, [storageKey]);
+  useEffect(() => {
+    if (!storageKey || !historyLoaded) return;
+    const saved = saveAssistantThreads(storageKey, JSON.parse(storedThreadsJson) as StoredAssistantThread[]);
+    const notification = window.setTimeout(() => setStorageWarning(!saved), 0);
+    return () => window.clearTimeout(notification);
+  }, [storageKey, historyLoaded, storedThreadsJson]);
+  useEffect(() => () => abortRef.current?.abort(), []);
+  useEffect(() => {
+    if (turns.length) composerRef.current?.scrollIntoView({ block: "end", behavior: "smooth" });
+  }, [activeThreadId, turns.length]);
+  const [assistantLoading, setAssistantLoading] = useState(false);
+  const [includeTripContext, setIncludeTripContext] = useState(false);
   const [turnCityInputs, setTurnCityInputs] = useState<Record<string, string>>(
     {}
   );
@@ -307,26 +431,55 @@ export function AssistantView() {
     }
   };
 
-  const askAssistant = (text: string) => {
+  const askAssistant = async (text: string, retryTurnId?: string) => {
     const trimmed = text.trim();
-    if (!trimmed) return;
+    if (!trimmed || assistantLoading) return;
 
-    const reply = generateLocalAssistantReply({
+    const localPlan = generateLocalAssistantReply({
       prompt: trimmed,
       trip: targetTrip,
       dayNumber: effectiveDay,
       preferences,
     });
 
-    const turnId = `turn-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    const history: AssistantHistoryMessage[] = turns
+      .filter((turn) => turn.answerStatus === "success")
+      .slice(0, 4)
+      .reverse()
+      .flatMap((turn) => [
+        { role: "user", content: turn.prompt.slice(0, 1800) },
+        { role: "assistant", content: turn.reply.summary.slice(0, 1800) },
+      ]);
+
+    const context = includeTripContext
+      ? {
+          destination: targetTrip?.destination ?? (fallbackCity.trim() || undefined),
+          startDate: targetTrip?.startDate,
+          days: targetTrip?.days,
+          travelers: targetTrip?.travelers,
+          budgetInr: targetTrip?.budget,
+          targetDay: targetTrip ? effectiveDay : undefined,
+          plannedStops: targetDayObj?.activities
+            .slice(0, 12)
+            .map((activity) => activity.title),
+          preferences: {
+            travelStyle: preferences.travelStyle,
+            budgetPreference: preferences.budgetPreference,
+            foodPreference: preferences.foodPreference,
+            interests: preferences.interests,
+          },
+        }
+      : undefined;
+
+    const turnId = retryTurnId ?? newChatId();
     const activeCity = (targetTrip?.destination ?? fallbackCity).trim();
 
     let placeSearch: TurnPlaceSearchState | null = null;
-    if (reply.placeSearchRequest) {
+    if (localPlan.placeSearchRequest) {
       placeSearch = {
         city: activeCity,
-        category: reply.placeSearchRequest.category,
-        label: reply.placeSearchRequest.label,
+        category: localPlan.placeSearchRequest.category,
+        label: localPlan.placeSearchRequest.label,
         status: activeCity.length >= 2 ? "loading" : "needs_city",
         places: [],
         cityDisplayName: null,
@@ -336,7 +489,7 @@ export function AssistantView() {
     }
 
     let weatherSearch: TurnWeatherState | null = null;
-    if (reply.weatherCheckRequested) {
+    if (localPlan.weatherCheckRequested) {
       weatherSearch = {
         city: activeCity,
         status: activeCity.length >= 2 ? "loading" : "needs_city",
@@ -344,26 +497,135 @@ export function AssistantView() {
     }
 
     setTurns((prev) => [
-      { id: turnId, prompt: trimmed, reply, placeSearch, weatherSearch },
-      ...prev,
+      {
+        id: turnId,
+        prompt: trimmed,
+        reply: { ...localPlan, summary: "", bullets: [] },
+        answerStatus: "loading",
+        placeSearch,
+        weatherSearch,
+      },
+      ...prev.filter((turn) => turn.id !== retryTurnId),
     ]);
     setPrompt("");
+    setAssistantLoading(true);
+    const controller = new AbortController();
+    abortRef.current = controller;
+    let answerText = "";
 
-    if (reply.placeSearchRequest && activeCity.length >= 2) {
+    if (localPlan.placeSearchRequest && activeCity.length >= 2) {
       void runLiveTurnSearch(
         turnId,
         activeCity,
-        reply.placeSearchRequest.category
+        localPlan.placeSearchRequest.category
       );
     }
-    if (reply.weatherCheckRequested && activeCity.length >= 2) {
+    if (localPlan.weatherCheckRequested && activeCity.length >= 2) {
       void runLiveWeatherForTurn(turnId, activeCity);
+    }
+
+    try {
+      const response = await fetch("/api/assistant", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ prompt: trimmed, history, context, stream: true }),
+        signal: controller.signal,
+      });
+      if (response.ok && response.headers.get("content-type")?.includes("application/x-ndjson")) {
+        await readAssistantStream(response, (delta) => {
+          answerText += delta;
+          const currentText = answerText;
+          setTurns((prev) => prev.map((turn) => turn.id === turnId
+            ? { ...turn, reply: { ...turn.reply, summary: currentText } }
+            : turn));
+        });
+      } else {
+        const data = (await response.json()) as AssistantApiResult;
+        if (!response.ok || !data.ok || !data.answer) {
+          setTurns((prev) =>
+            prev.map((turn) =>
+              turn.id === turnId
+                ? {
+                    ...turn,
+                    answerStatus: "error",
+                    answerError:
+                      data.message ?? "The AI assistant could not answer right now.",
+                  }
+                : turn
+            )
+          );
+          return;
+        }
+        answerText = data.answer;
+      }
+      if (!answerText.trim()) {
+        throw new Error("The AI response was empty.");
+      }
+      const completedAnswer = answerText;
+      setTurns((prev) =>
+        prev.map((turn) =>
+          turn.id === turnId
+            ? {
+                ...turn,
+                answerStatus: "success",
+                answerError: undefined,
+                reply: { ...turn.reply, summary: completedAnswer, bullets: [] },
+              }
+            : turn
+        )
+      );
+    } catch (error) {
+      const stopped = controller.signal.aborted;
+      setTurns((prev) =>
+        prev.map((turn) =>
+          turn.id === turnId
+            ? {
+                ...turn,
+                answerStatus: stopped && answerText ? "stopped" : "error",
+                answerError: stopped
+                  ? "Response stopped."
+                  : error instanceof Error && error.message.startsWith("The AI ")
+                    ? error.message
+                    : "The AI connection was interrupted. Please try again.",
+              }
+            : turn
+        )
+      );
+    } finally {
+      if (abortRef.current === controller) abortRef.current = null;
+      setAssistantLoading(false);
     }
   };
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    askAssistant(prompt);
+    void askAssistant(prompt);
+  };
+
+  const startNewChat = () => {
+    if (assistantLoading) return;
+    const empty = threads.find((thread) => !thread.turns.length);
+    if (empty) {
+      setActiveThreadId(empty.id);
+    } else if (threads.length < 20) {
+      const thread = newChatThread();
+      setThreads((previous) => [thread, ...previous]);
+      setActiveThreadId(thread.id);
+    } else {
+      setStatusMessage({ tone: "warning", text: "This browser holds up to 20 chats. Delete a chat to start another." });
+    }
+    setDeleteThreadId(null);
+    setPrompt("");
+  };
+
+  const deleteChat = (id: string) => {
+    if (assistantLoading) return;
+    const remaining = threads.filter((thread) => thread.id !== id);
+    const next = remaining.length ? remaining : [newChatThread()];
+    setThreads(next);
+    if (activeThreadId === id) setActiveThreadId(next[0].id);
+    setDeleteThreadId(null);
+    setPrompt("");
   };
 
   const handleToggleSave = async (placeId: string) => {
@@ -429,15 +691,13 @@ export function AssistantView() {
                   Travel Assistant
                 </h1>
                 <span className="rounded-full bg-teal-50 px-2.5 py-0.5 text-[11px] font-semibold text-teal-800 ring-1 ring-teal-200">
-                  Rule-Based Planner + Live Geoapify Places
+                  AI Travel Assistant · Live Travel Data
                 </span>
               </div>
               <p className="mt-1 text-xs text-stone-500 sm:text-sm">
-                Trip budgets, day pacing, and packing checklists use free local
-                rule-based logic (no paid AI API). When you ask for places,
-                temples, or food, recommendations are fetched live via the
-                server-side Geoapify Places API ({preferences.travelStyle} ·{" "}
-                {preferences.budgetPreference} · {preferences.foodPreference}).{" "}
+                AI answers are generated by Cloudflare Workers AI. Place and
+                weather results are fetched separately from live providers when
+                relevant. Your preferences are ready for optional trip context.{" "}
                 <Link
                   href="/profile"
                   className="font-semibold text-teal-700 hover:underline"
@@ -514,43 +774,58 @@ export function AssistantView() {
             )}
           </div>
 
-          <form
-            onSubmit={handleSubmit}
-            className="mt-5 flex flex-col gap-2.5 sm:flex-row"
-          >
-            <label htmlFor="assistant-prompt" className="sr-only">
-              Ask the travel assistant
-            </label>
-            <input
-              id="assistant-prompt"
-              type="text"
-              value={prompt}
-              onChange={(e) => setPrompt(e.target.value)}
-              placeholder="Ask about stops for Day 1, budget, packing, temples, or food..."
-              className="flex-1 rounded-2xl border border-stone-300 bg-white px-4 py-2.5 text-sm text-stone-900 outline-none focus:border-teal-600 focus:ring-2 focus:ring-teal-100"
-            />
-            <button
-              type="submit"
-              className="inline-flex min-h-11 items-center justify-center gap-2 rounded-2xl bg-teal-700 px-5 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-teal-800"
-            >
-              <Send className="h-4 w-4" />
-              Ask Planner
-            </button>
-          </form>
-
-          <div className="mt-3 flex flex-wrap gap-2">
-            {QUICK_PROMPTS.map((chip) => (
+          <div className="mt-5 space-y-3 border-t border-stone-100 pt-4">
+            <div className="flex flex-wrap items-end gap-2">
+              <div className="min-w-0 flex-1">
+                <label htmlFor="assistant-chat-history" className="block text-xs font-semibold text-stone-600">
+                  Chat history on this browser
+                </label>
+                <select
+                  id="assistant-chat-history"
+                  value={activeThreadId}
+                  disabled={assistantLoading}
+                  onChange={(event) => {
+                    setActiveThreadId(event.target.value);
+                    setDeleteThreadId(null);
+                    setPrompt("");
+                  }}
+                  className="mt-1 w-full rounded-xl border border-stone-300 bg-white px-3 py-2 text-sm text-stone-800"
+                >
+                  {threads.map((thread) => (
+                    <option key={thread.id} value={thread.id}>{thread.title}</option>
+                  ))}
+                </select>
+              </div>
               <button
-                key={chip}
                 type="button"
-                onClick={() => askAssistant(chip)}
-                className="inline-flex items-center gap-1 rounded-full border border-stone-200 bg-stone-50 px-3 py-1.5 text-xs font-medium text-stone-700 hover:border-teal-300 hover:bg-teal-50/50"
+                disabled={assistantLoading}
+                onClick={startNewChat}
+                className="inline-flex min-h-10 items-center gap-1 rounded-xl bg-teal-700 px-3 text-sm font-semibold text-white disabled:opacity-50"
               >
-                <Sparkles className="h-3 w-3 text-teal-700" />
-                {chip}
+                <Plus className="h-4 w-4" /> New chat
               </button>
-            ))}
+              <button
+                type="button"
+                disabled={assistantLoading || !turns.length}
+                onClick={() => setDeleteThreadId(activeThreadId)}
+                className="inline-flex min-h-10 items-center gap-1 rounded-xl border border-stone-300 px-3 text-sm font-semibold text-stone-700 disabled:opacity-50"
+              >
+                <Trash2 className="h-4 w-4" /> Delete
+              </button>
+            </div>
+            {deleteThreadId && (
+              <div role="alert" className="flex flex-wrap items-center gap-2 rounded-xl bg-rose-50 p-3 text-xs text-rose-900">
+                <span>Delete this chat from this browser?</span>
+                <button type="button" onClick={() => deleteChat(deleteThreadId)} className="rounded-lg bg-rose-700 px-2 py-1 font-semibold text-white">Delete chat</button>
+                <button type="button" onClick={() => setDeleteThreadId(null)} className="rounded-lg border border-rose-300 px-2 py-1">Cancel</button>
+              </div>
+            )}
+            <p className="text-xs text-stone-500">
+              Chat text is saved on this browser for this account. Up to 20 chats and 30 exchanges per chat are kept.
+            </p>
+            {storageWarning && <p role="alert" className="text-xs text-amber-800">Browser storage is unavailable or full. Chat history may not be saved.</p>}
           </div>
+
         </section>
 
         {statusMessage && (
@@ -573,18 +848,18 @@ export function AssistantView() {
           <section className="rounded-3xl border border-dashed border-stone-300 bg-white p-8 text-center">
             <Bot className="mx-auto h-8 w-8 text-teal-700" />
             <p className="mt-2 text-sm font-bold text-stone-900">
-              Tap a quick question above or type your own
+              Type a question or choose a suggestion below
             </p>
             <p className="mx-auto mt-1.5 max-w-xl text-xs text-stone-500">
-              Budget checks, packing checklists, and pacing run locally via free
-              rule-based rules on your trip data (no paid AI API). Place, food,
-              and temple suggestions query the live Geoapify Places API on
-              demand without sample place fallbacks or invented timings/prices.
+              Ask the AI about routes, budgets, packing, food, temples, or your
+              itinerary. Live place and weather lookups appear below when a
+              question calls for them; verify timings, prices, and safety-critical
+              details with official providers.
             </p>
           </section>
         ) : (
           <div className="space-y-4">
-            {turns.map((turn) => {
+            {turns.slice().reverse().map((turn) => {
               const ps = turn.placeSearch;
               const isMissingKey = ps?.errorReason === "missing_key";
               const isQuota =
@@ -607,9 +882,30 @@ export function AssistantView() {
                   </div>
 
                   <div className="space-y-2">
-                    <p className="text-sm font-bold text-stone-900">
-                      {turn.reply.summary}
-                    </p>
+                    {turn.answerStatus === "loading" && !turn.reply.summary && (
+                      <div role="status" className="flex items-center gap-2 text-sm font-semibold text-teal-800">
+                        <Loader2 className="h-4 w-4 animate-spin" />
+                        YatraMate AI is preparing an answer...
+                      </div>
+                    )}
+                    {turn.answerStatus === "error" && (
+                      <div role="alert" className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-950">
+                        <p>{turn.answerError}</p>
+                        <button
+                          type="button"
+                          onClick={() => void askAssistant(turn.prompt, turn.id)}
+                          disabled={assistantLoading}
+                          className="mt-2 inline-flex min-h-8 items-center gap-1 rounded-lg bg-amber-800 px-2.5 py-1 font-semibold text-white disabled:opacity-50"
+                        >
+                          <RefreshCw className="h-3.5 w-3.5" />
+                          Retry AI answer
+                        </button>
+                      </div>
+                    )}
+                    {(turn.answerStatus === "success" || turn.answerStatus === "stopped" || turn.answerStatus === "loading" || turn.answerStatus === "error") && turn.reply.summary && (
+                      <AssistantMessage text={turn.reply.summary} />
+                    )}
+                    {turn.answerStatus === "stopped" && <p className="text-xs text-stone-500">Response stopped.</p>}
                     <ul className="space-y-1.5 text-xs leading-relaxed text-stone-700 sm:text-sm">
                       {turn.reply.bullets.map((bullet) => (
                         <li key={bullet} className="flex gap-2">
@@ -1113,6 +1409,102 @@ export function AssistantView() {
             })}
           </div>
         )}
+        <section ref={composerRef} className="rounded-3xl border border-stone-200 bg-white px-5 pb-5 shadow-sm">
+          <form
+            onSubmit={handleSubmit}
+            className="mt-5 flex flex-col gap-2.5 sm:flex-row"
+          >
+            <label htmlFor="assistant-prompt" className="sr-only">
+              Ask the travel assistant
+            </label>
+            <textarea
+              id="assistant-prompt"
+              value={prompt}
+              onChange={(e) => setPrompt(e.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
+                  event.preventDefault();
+                  void askAssistant(prompt);
+                }
+              }}
+              rows={2}
+              maxLength={1800}
+              placeholder="Ask YatraMate AI about your travel plans..."
+              disabled={assistantLoading}
+              className="min-h-12 flex-1 resize-y rounded-2xl border border-stone-300 bg-white px-4 py-2.5 text-sm text-stone-900 outline-none focus:border-teal-600 focus:ring-2 focus:ring-teal-100"
+            />
+            {assistantLoading ? (
+              <button
+                type="button"
+                onClick={() => abortRef.current?.abort()}
+                className="inline-flex min-h-11 items-center justify-center gap-2 rounded-2xl bg-stone-800 px-5 py-2.5 text-sm font-semibold text-white"
+              >
+                <Square className="h-4 w-4" /> Stop response
+              </button>
+            ) : <button
+              type="submit"
+              disabled={assistantLoading || !prompt.trim()}
+              className="inline-flex min-h-11 items-center justify-center gap-2 rounded-2xl bg-teal-700 px-5 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-teal-800 disabled:cursor-wait disabled:opacity-60"
+            >
+              {assistantLoading ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <Send className="h-4 w-4" />
+              )}
+              {assistantLoading ? "Thinking..." : "Ask YatraMate AI"}
+            </button>}
+          </form>
+
+          <label className="mt-3 flex items-start gap-2 text-xs text-stone-700">
+            <input
+              type="checkbox"
+              checked={includeTripContext}
+              onChange={(event) => setIncludeTripContext(event.target.checked)}
+              className="mt-0.5 h-4 w-4 accent-teal-700"
+            />
+            <span>
+              Include trip details and saved preferences with this AI request
+              <span className="mt-0.5 block text-[11px] text-stone-500">
+                {targetTrip
+                  ? "Shares destination, dates, budget, target-day stops, and preferences with Cloudflare for this answer."
+                  : "No trip is selected. Checking this shares saved preferences."}
+              </span>
+            </span>
+          </label>
+
+          <p className="mt-2 text-[11px] leading-relaxed text-stone-500">
+            Your question and up to four previous exchanges in this chat are
+            sent to Cloudflare Workers AI. Trip and profile details are included
+            only when selected above. Avoid contact, payment, or other private details.
+            Cloudflare says standard inference content is not retained after
+            processing or used to train models; read its{" "}
+            <a
+              href="https://developers.cloudflare.com/workers-ai/platform/data-usage/"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="font-semibold text-teal-700 hover:underline"
+            >
+              data-use details
+            </a>
+            . When a question triggers a live place or weather lookup, the
+            destination is also sent to Geoapify or WeatherAPI.
+          </p>
+
+          <div className="mt-3 flex flex-wrap gap-2">
+            {QUICK_PROMPTS.map((chip) => (
+              <button
+                key={chip}
+                type="button"
+                onClick={() => void askAssistant(chip)}
+                disabled={assistantLoading}
+                className="inline-flex items-center gap-1 rounded-full border border-stone-200 bg-stone-50 px-3 py-1.5 text-xs font-medium text-stone-700 hover:border-teal-300 hover:bg-teal-50/50 disabled:opacity-50"
+              >
+                <Sparkles className="h-3 w-3 text-teal-700" />
+                {chip}
+              </button>
+            ))}
+          </div>
+        </section>
       </div>
     </AppShell>
   );

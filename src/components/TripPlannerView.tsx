@@ -10,6 +10,12 @@ import {
   CalendarDays,
   CheckCircle2,
   Cloud,
+  Coffee,
+  Hotel,
+  Landmark,
+  MapPin,
+  ShoppingBag,
+  TrainFront,
   Info,
   Lock,
   Navigation,
@@ -35,6 +41,11 @@ import {
   resizeItineraryDays,
 } from "@/lib/trips";
 import type { ItineraryActivity, Place, PlaceCategory, Trip } from "@/types/travel";
+
+const STOP_ICONS = {
+  attraction: MapPin, food: Coffee, hotel: Hotel,
+  temple: Landmark, transport: TrainFront, shopping: ShoppingBag,
+};
 
 export function TripPlannerView() {
   const searchParams = useSearchParams();
@@ -348,14 +359,15 @@ function TripPlannerInner({
 
   return (
     <AppShell>
-      <div className="space-y-6">
+      <div className="planner-workspace space-y-6">
         {/* Top Switcher */}
-        <section className="rounded-3xl border border-stone-200 bg-white p-4 shadow-sm sm:p-6">
+        <section className="planner-intro rounded-3xl border border-stone-200 bg-white p-4 shadow-sm sm:p-6">
           <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
             <div>
+              <p className="workspace-eyebrow">Day-by-day itinerary builder</p>
               <div className="flex flex-wrap items-center gap-2">
                 <h1 className="text-xl font-bold text-stone-900 sm:text-2xl">
-                  Trip Planner
+                  {draft.isSaved ? draft.destination + " Itinerary" : "Trip Planner"}
                 </h1>
                 <span
                   className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
@@ -369,8 +381,7 @@ function TripPlannerInner({
                 </span>
               </div>
               <p className="mt-0.5 text-xs text-stone-500 sm:text-sm">
-                Create a new trip or edit a saved one. Once saved, the destination
-                stays locked.
+                Organize your days, add places, and keep your trip details together.
               </p>
             </div>
 
@@ -483,6 +494,8 @@ function TripPlannerInner({
         )}
 
         {/* Trip Details Form */}
+        <details className={"planner-settings" + (draft.isSaved ? " is-saved" : "")} open={!draft.isSaved}>
+          {draft.isSaved && <summary>Edit trip details</summary>}
         <form
           onSubmit={handleSaveTrip}
           className="rounded-3xl border border-stone-200 bg-white p-5 shadow-sm sm:p-6"
@@ -659,11 +672,12 @@ function TripPlannerInner({
             </div>
           </div>
         </form>
+        </details>
 
         {/* Daily Itinerary Builder + Place Picker */}
-        <section className="grid gap-6 xl:grid-cols-12">
+        <section className="planner-itinerary-grid grid gap-6 xl:grid-cols-12">
           {/* Left: Selected Day Plan */}
-          <div className="space-y-4 rounded-3xl border border-stone-200 bg-white p-5 shadow-sm sm:p-6 xl:col-span-7">
+          <div className="space-y-4 rounded-3xl border border-stone-200 bg-white p-5 shadow-sm sm:p-6 xl:col-span-8">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 className="text-base font-bold text-stone-900 sm:text-lg">
                 Daily Itinerary
@@ -711,7 +725,9 @@ function TripPlannerInner({
 
             {activeDay && (
               <div className="space-y-4 pt-2">
-                <div className="grid gap-3 sm:grid-cols-2">
+                <details className="day-details">
+                  <summary>Edit day title and notes</summary>
+                <div className="mt-3 grid gap-3 sm:grid-cols-2">
                   <div>
                     <label
                       htmlFor="day-title"
@@ -749,6 +765,7 @@ function TripPlannerInner({
                   </div>
                 </div>
 
+                </details>
                 {/* Stops List */}
                 <div className="space-y-3">
                   {activeDay.activities.length === 0 ? (
@@ -760,8 +777,12 @@ function TripPlannerInner({
                     activeDay.activities.map((activity) => (
                       <div
                         key={activity.id}
-                        className="rounded-2xl border border-stone-200 bg-stone-50/60 p-3.5"
+                        className="itinerary-stop rounded-2xl border border-stone-200 bg-stone-50/60 p-3.5"
+                        data-category={activity.category}
                       >
+                        <span className="itinerary-stop-icon" aria-hidden="true">
+                          {(() => { const Icon = STOP_ICONS[activity.category]; return <Icon size={25} strokeWidth={1.6} />; })()}
+                        </span>
                         <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
                           <div className="flex-1 space-y-2">
                             <div className="flex flex-wrap items-center gap-2">
@@ -978,7 +999,7 @@ function TripPlannerInner({
             activeDay={activeDay}
             onAddPlaceToDay={handleAddPlaceToDay}
             layout="list"
-            wrapperClassName="space-y-4 rounded-3xl border border-stone-200 bg-white p-5 shadow-sm sm:p-6 xl:col-span-5"
+            wrapperClassName="space-y-4 rounded-3xl border border-stone-200 bg-white p-5 shadow-sm sm:p-6 xl:col-span-4"
           />
         </section>
       </div>

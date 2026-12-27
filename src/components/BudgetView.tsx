@@ -162,11 +162,12 @@ export function BudgetView() {
   return (
     <AppShell>
       <div className="space-y-6">
-        <section className="rounded-3xl border border-stone-200 bg-white p-5 shadow-sm sm:p-6">
+        <section className="budget-intro rounded-3xl border border-stone-200 bg-white p-5 shadow-sm sm:p-6">
           <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
             <div>
+              <p className="workspace-eyebrow">Trip finances</p>
               <h1 className="text-xl font-bold text-stone-900 sm:text-2xl">
-                Budget Planner
+                Budget &amp; Expense Tracker
               </h1>
               <p className="mt-1 text-xs text-stone-500 sm:text-sm">
                 Compare your trip budget against planned itinerary stops and extra
@@ -327,7 +328,7 @@ export function BudgetView() {
 
             {/* Category Breakdown + Local Expense Tracker */}
             <section className="grid gap-6 lg:grid-cols-12">
-              <div className="rounded-3xl border border-stone-200 bg-white p-5 shadow-sm sm:p-6 lg:col-span-5">
+              <div className="budget-breakdown rounded-3xl border border-stone-200 bg-white p-5 shadow-sm sm:p-6 lg:col-span-4">
                 <h2 className="text-base font-bold text-stone-900 sm:text-lg">
                   Breakdown by Category
                 </h2>
@@ -366,7 +367,7 @@ export function BudgetView() {
                 </div>
               </div>
 
-              <div className="space-y-4 rounded-3xl border border-stone-200 bg-white p-5 shadow-sm sm:p-6 lg:col-span-7">
+              <div className="budget-expenses space-y-4 rounded-3xl border border-stone-200 bg-white p-5 shadow-sm sm:p-6 lg:col-span-8">
                 <div className="flex flex-wrap items-start justify-between gap-2">
                   <div>
                     <h2 className="text-base font-bold text-stone-900 sm:text-lg">
@@ -418,6 +419,7 @@ export function BudgetView() {
                 )}
 
                 <form
+                  id="expense-tracker"
                   onSubmit={(e) => void handleAddExpense(e)}
                   className="grid gap-2.5 rounded-2xl border border-stone-200 bg-stone-50 p-4 sm:grid-cols-12"
                 >

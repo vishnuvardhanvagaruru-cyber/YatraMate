@@ -80,13 +80,14 @@ export function DashboardView() {
     <AppShell>
       <div className="space-y-6">
         {/* Hero / Header */}
-        <section className="rounded-3xl border border-stone-200 bg-white p-5 shadow-sm sm:p-7">
+        <section className="dashboard-hero rounded-3xl border border-stone-200 bg-white p-5 shadow-sm sm:p-7">
           <div className="flex flex-col gap-5 md:flex-row md:items-center md:justify-between">
             <div className="space-y-2">
+              <p className="workspace-eyebrow">Travel workspace</p>
               <div className="inline-flex items-center gap-2 rounded-full bg-teal-50 px-3 py-1 text-xs font-semibold text-teal-800 ring-1 ring-teal-200">
                 <Cloud className="h-3.5 w-3.5" />
                 {syncMode === "cloud"
-                  ? "Cloud Sync Active · ym2_trips"
+                  ? "Cloud Sync Active"
                   : "Saved in Browser · Sign in for Cloud Sync"}
               </div>
               <h1 className="text-2xl font-bold tracking-tight text-stone-900 sm:text-3xl">
